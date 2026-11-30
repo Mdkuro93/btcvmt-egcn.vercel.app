@@ -1,3 +1,5 @@
+import { notifyUser } from '../lib/syncNotifier';
+import { toLocalYmd } from '../utils/dateUtils';
 import { getSessionToken } from '../lib/session';
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
@@ -1199,7 +1201,7 @@ export const useDataStore = create<DataState>((set, get) => ({
              h.stepName?.includes('Ban giao')
       );
       const rawDate = currentHistory?.receivedDate || new Date().toISOString();
-      appWithPrep.ktHandoverToPtdaDate = rawDate.split('T')[0];
+      appWithPrep.ktHandoverToPtdaDate = toLocalYmd(new Date(rawDate));
     }
 
     const transitionCheck = WorkflowEngine.validateTransition(appWithPrep, nextStep, userRole, skipJustificationCheck);
@@ -1288,7 +1290,7 @@ export const useDataStore = create<DataState>((set, get) => ({
       (targetStep === 'S2_KT_Tiep_Nhan' || targetStep === 'GD1_Cho_KT_TiepNhan') &&
       !app.accountingHandoverDate
     ) {
-      autoDates.accountingHandoverDate = fullNow.split('T')[0];
+      autoDates.accountingHandoverDate = toLocalYmd(new Date(fullNow));
     }
 
     // Auto-fill ktHandoverToPtdaDate khi KT rời bước S2_KT_Ban_giao
@@ -1305,7 +1307,7 @@ export const useDataStore = create<DataState>((set, get) => ({
              h.stepName?.includes('Ban giao')
       );
       const rawDate = currentHistory?.receivedDate || new Date().toISOString();
-      autoDates.ktHandoverToPtdaDate = rawDate.split('T')[0];
+      autoDates.ktHandoverToPtdaDate = toLocalYmd(new Date(rawDate));
     }
 
     const updatedApp = {
@@ -1337,11 +1339,15 @@ export const useDataStore = create<DataState>((set, get) => ({
       setApplications(prev => prev.map(a => a.id === app.id ? updatedApp : a));
       setDashboardApps(prev => prev.map(a => a.id === app.id ? updatedApp : a));
 
-      // Background sync
+      // Background sync (có hoàn tác + báo lỗi nếu ghi thất bại)
       registerSelfUpdate(app.id!);
       get().syncRecord(updatedApp).then(async (finalApp) => {
-        if (targetStep === 'Hoan_Tat') {
-          await deleteAllNotificationsForRecord(app.id);
+        try {
+          if (targetStep === 'Hoan_Tat') {
+            await deleteAllNotificationsForRecord(app.id);
+          }
+        } catch (e) {
+          console.warn('Không xóa được thông báo của hồ sơ đã hoàn tất:', e);
         }
         const { setApplications: setA, setDashboardApps: setD } = get();
         setA(prev => prev.map(a => a.id === app.id ? finalApp : a));
@@ -1352,13 +1358,20 @@ export const useDataStore = create<DataState>((set, get) => ({
         if (currentSelected?.id === app.id) {
           setSelectedApp(finalApp);
         }
-      }).catch(error => {
+      }, (error) => {
         console.error('Supabase transition error:', error);
+        // Hoàn tác: chỉ thay lại nếu hồ sơ trong bộ nhớ vẫn là bản tạm vừa cập nhật
+        const { setApplications: setA, setDashboardApps: setD } = get();
+        setA(prev => prev.map(a => a === updatedApp ? app : a));
+        setD(prev => prev.map(a => a === updatedApp ? app : a));
+        const { selectedApp: currentSelected, setSelectedApp } = useModalStore.getState();
+        if (currentSelected === updatedApp) setSelectedApp(app);
+        notifyUser(`⚠️ KHÔNG LƯU ĐƯỢC chuyển bước hồ sơ ${app.unitCode}. Hồ sơ đã trở về bước cũ, vui lòng kiểm tra mạng và thao tác lại. (${error?.message || 'Lỗi không xác định'})`, 'error');
       });
 
       return {
         success: true,
-        message: `Đã chuyển hồ sơ sang bước: ${(stepConfig[targetStep] || INITIAL_STEP_CONFIG[targetStep]).label} (Đã đồng bộ Supabase)`,
+        message: `Đã chuyển hồ sơ sang bước: ${(stepConfig[targetStep] || INITIAL_STEP_CONFIG[targetStep]).label} `,
         finalApp: updatedApp,
         warningMessage: transitionWarning
       };
@@ -1430,12 +1443,19 @@ export const useDataStore = create<DataState>((set, get) => ({
     try {
       const targetDept = prevStepConfig.dept;
       const targetUsers = users.filter(u => u.dept === targetDept && u.id !== currentUser?.id);
+      const REJECTER_NAMES: Record<string, string> = {
+        KT: 'Kế toán',
+        PTT: 'Bộ phận Thủ tục (PTT)',
+        PTDA: 'Bộ phận Phát triển Dự án (PTDA)'
+      };
+      const rejecterBase = String(userRole || '').replace('MANAGER_', '');
+      const rejecterName = REJECTER_NAMES[rejecterBase] || currentUser?.name || 'Quản lý';
 
       const promises = targetUsers.map(u =>
         createNotification({
           recipientId: u.id,
           title: 'Hồ sơ bị trả về / Cần bổ sung',
-          message: `Hồ sơ lô ${app.unitCode} (${app.projectName}) bị Kế toán trả về: ${reason}`,
+          message: `Hồ sơ lô ${app.unitCode} (${app.projectName}) bị ${rejecterName} trả về: ${reason}`,
           type: 'Urgent',
           appId: app.id
         })
@@ -1448,7 +1468,7 @@ export const useDataStore = create<DataState>((set, get) => ({
       setApplications(prev => prev.map(a => a.id === oldId ? finalApp : a));
       setDashboardApps(prev => prev.map(a => a.id === oldId ? finalApp : a));
 
-      return { success: true, message: 'Hồ sơ đã được trả về giai đoạn 1 và cập nhật Supabase thành công.', finalApp };
+      return { success: true, message: `Hồ sơ đã được trả về bước "${prevStepConfig.label}" và lưu thành công.`, finalApp };
     } catch (error) {
       console.error('Supabase reject error:', error);
       return { success: false, message: 'Lỗi khi lưu yêu cầu bổ sung lên Supabase.' };
@@ -1684,7 +1704,7 @@ export const useDataStore = create<DataState>((set, get) => ({
           recordNextStep === 'S3_Nop_VPDK' &&
           !appWithDate.ktHandoverToPtdaDate
         ) {
-          appWithDate.ktHandoverToPtdaDate = nowStr.split('T')[0];
+          appWithDate.ktHandoverToPtdaDate = toLocalYmd(new Date(nowStr));
         }
 
         const transitionCheck = WorkflowEngine.validateTransition(appWithDate, nextStep, userRole);
@@ -1749,7 +1769,7 @@ export const useDataStore = create<DataState>((set, get) => ({
           recordNextStep === 'S3_Nop_VPDK' &&
           !appWithDate.ktHandoverToPtdaDate
         ) {
-          appWithDate.ktHandoverToPtdaDate = nowStr.split('T')[0];
+          appWithDate.ktHandoverToPtdaDate = toLocalYmd(new Date(nowStr));
         }
 
         let targetStep = recordNextStep;
@@ -2242,7 +2262,7 @@ export const useDataStore = create<DataState>((set, get) => ({
       setApplications(prev => prev.map(a => a.id === id ? updatedApp : a));
       setDashboardApps(prev => prev.map(a => a.id === id ? updatedApp : a));
 
-      // Background sync
+      // Background sync (có hoàn tác + báo lỗi nếu ghi thất bại)
       registerSelfUpdate(app.id!);
       get().syncRecord(updatedApp).then(finalApp => {
         const { setApplications: setA, setDashboardApps: setD } = get();
@@ -2253,11 +2273,17 @@ export const useDataStore = create<DataState>((set, get) => ({
         if (currentSelected?.id === String(id) || currentSelected?.id === id) {
           setSelectedApp(finalApp);
         }
-      }).catch(error => {
+      }, (error) => {
         console.error('Supabase quickSave error:', error);
+        const { setApplications: setA, setDashboardApps: setD } = get();
+        setA(prev => prev.map(a => a === updatedApp ? app : a));
+        setD(prev => prev.map(a => a === updatedApp ? app : a));
+        const { selectedApp: currentSelected, setSelectedApp } = useModalStore.getState();
+        if (currentSelected === updatedApp) setSelectedApp(app);
+        notifyUser(`⚠️ KHÔNG LƯU ĐƯỢC cập nhật hồ sơ ${app.unitCode}. Dữ liệu đã trở về như cũ, vui lòng kiểm tra mạng và thao tác lại. (${error?.message || 'Lỗi không xác định'})`, 'error');
       });
 
-      return { success: true, message: 'Cập nhật nhanh và đồng bộ Supabase thành công!', finalApp: updatedApp };
+      return { success: true, message: 'Đã cập nhật nhanh hồ sơ.', finalApp: updatedApp };
     } catch (error) {
       console.error('Quick save error:', error);
       return { success: false, message: 'Lỗi khi cập nhật nhanh lên Supabase.' };

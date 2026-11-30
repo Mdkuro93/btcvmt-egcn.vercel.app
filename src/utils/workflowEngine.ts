@@ -128,13 +128,13 @@ export const WorkflowEngine = {
           if (!app.customerHandoverDate) return { success: false, type: 'warning', message: 'Bắt buộc nhập Ngày BG GCN cho khách để Hoàn Tất.' };
           
           if (isLegacy) {
-             if (!app.ktHandoverToPtdaDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày Kế toán bàn giao cho PTDA để Hoàn Tất.' };
+             if (!app.isSelfService && !app.ktHandoverToPtdaDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày Kế toán bàn giao cho PTDA để Hoàn Tất.' };
              if (!app.isSelfService) {
                 if (!app.taxNotificationDate && !app.taxNotificationReceivedDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày Thông báo thuế để Hoàn Tất.' };
                 if (!app.taxReceiptDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày Nhận chứng từ thuế để Hoàn Tất.' };
                 if (!app.gcnSignedDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày trình ký/In GCN để Hoàn Tất.' };
              }
-             if (!app.ptdaHandoverDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày bàn giao GCN cho PTT để Hoàn Tất.' };
+             if (!app.isSelfService && !app.ptdaHandoverDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày bàn giao GCN cho PTT để Hoàn Tất.' };
           }
         }
       } else {
@@ -189,7 +189,7 @@ export const WorkflowEngine = {
                 if (!app.gcnSignedDate || app.gcnSignedDate === '---') return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày trình ký/In GCN để Hoàn Tất.' };
                 if (!app.gcnReceivedDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày nhận GCN thực tế để Hoàn Tất.' };
              }
-             if (!app.ptdaHandoverDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày bàn giao GCN cho PTT để Hoàn Tất.' };
+             if (!app.isSelfService && !app.ptdaHandoverDate) return { success: false, type: 'warning', message: 'Bổ sung thiếu: Bắt buộc nhập Ngày bàn giao GCN cho PTT để Hoàn Tất.' };
           }
         }
       }

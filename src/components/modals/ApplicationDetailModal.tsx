@@ -12,6 +12,7 @@ import {
 } from "../../types";
 import { cn } from "../../lib/utils";
 import { getRecordDept } from "../../utils/appUtils";
+import { WorkflowEngine } from "../../utils/workflowEngine";
 import { fetchRecordDetail } from "../../stores/useDataStore";
 import {
   X,
@@ -2548,14 +2549,18 @@ export const ApplicationDetailModal = ({
                             canAction = true;
                           }
                         }
-                        const nextStep = app.isSelfService
-                          ? app.currentStep === "Hoan_Tat"
+                        // Luôn lấy bước kế tiếp bình thường; với khách tự làm, WorkflowEngine
+                        // sẽ tự nhảy tới bước Bàn giao khi hợp lệ.
+                        const nextStep =
+                          app.currentStep === "Hoan_Tat"
                             ? null
-                            : ("Hoan_Tat" as StepName)
-                          : getNextStep(
-                              app.currentStep,
-                              app.workflowType || "Quy_trinh_1",
-                            );
+                            : getNextStep(
+                                app.currentStep,
+                                app.workflowType || "Quy_trinh_1",
+                              );
+                        const isJumpTransition = nextStep
+                          ? WorkflowEngine.determineTargetStep(app, nextStep).isJump
+                          : false;
 
                         if (canAction && nextStep) {
                           const nextLabel = (
@@ -2595,7 +2600,7 @@ export const ApplicationDetailModal = ({
                               data-confirm-transition
                               className="w-full py-4 bg-indigo-600 text-white rounded-2xl text-[11px] font-black uppercase tracking-[0.15em] hover:bg-indigo-500 shadow-2xl shadow-indigo-900/40 transition-all flex items-center justify-center gap-3 hover:scale-[1.02] active:scale-95 border-b-4 border-indigo-800"
                             >
-                              {app.isSelfService ? (
+                              {isJumpTransition ? (
                                 <>
                                   Chuyển thẳng đến Chờ bàn giao{" "}
                                   <ChevronRight size={20} />

@@ -6,6 +6,7 @@ import { Application } from '../../types';
 import { formatDate } from '../../utils/dateUtils';
 import { isMissingCoreInfo } from '../../utils/flagUtils';
 import { getRecordDept } from '../../utils/appUtils';
+import { WorkflowEngine } from '../../utils/workflowEngine';
 import { getNextStep, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS } from '../../constants';
 import { calculateSLA } from '../../utils/statusEngine';
 import { useDataStore } from '../../stores/useDataStore';
@@ -572,7 +573,7 @@ export const ApplicationsTab = ({
                                       }}
                                       className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-[1.25rem] text-[10px] font-black uppercase tracking-widest transition-all shrink-0"
                                     >
-                                      {firstApp.isSelfService ? "Chuyển thẳng đến Chờ bàn giao" : `Chuyển tiếp ${(stepConfig[nextStep] || INITIAL_STEP_CONFIG[nextStep])?.label}`} &rarr;
+                                      {WorkflowEngine.determineTargetStep(firstApp, nextStep).isJump ? "Chuyển thẳng đến Chờ bàn giao" : `Chuyển tiếp ${(stepConfig[nextStep] || INITIAL_STEP_CONFIG[nextStep])?.label}`} &rarr;
                                     </button>
                                      
                                     {/* Trả về hàng loạt */}

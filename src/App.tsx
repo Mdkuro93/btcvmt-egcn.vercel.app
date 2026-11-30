@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { endSession } from './lib/session';
+import { setSyncNotifier } from './lib/syncNotifier';
 import { useAuthStore } from './stores/useAuthStore';
 import { useToast } from './hooks/useToast';
 import { useBulkActions } from './hooks/useBulkActions';
@@ -9,7 +10,7 @@ import { calculateSLA } from './utils/statusEngine';
 import { diffDays, todayYmd, toLocalYmd } from './utils/dateUtils';
 import { buildFlags } from './utils/flagUtils';
 import { mapFromSnakeCase, mapToSnakeCase, mapUserFromSnakeCase, mapUserToSnakeCase, safeParse, mapNotificationToSnakeCase } from './utils/mappers';
-import { calculateDaysDiff, calculateDaysBetweenDates, getPhaseIndex, getTaxStatus, getOverdueInfo, inferStepFromDates, validateDateSequence, validateSkippedSteps, generateUUID } from './utils/appUtils';
+import { calculateDaysDiff, calculateDaysBetweenDates, getPhaseIndex, getTaxStatus, getOverdueInfo, inferStepFromDates, validateDateSequence, orderDateSequence, validateSkippedSteps, generateUUID } from './utils/appUtils';
 import { WorkflowEngine } from './utils/workflowEngine';
 import { StatCard, StatusBadge, DetailCard, FestiveBranding, PrintStyles } from './components/AppSubComponents';
 
@@ -382,6 +383,10 @@ export default function App() {
     createUser, updateUser, deleteUser, resetUserPassword, updatePassword
   } = useDataStore();
   const { toast, showToast } = useToast();
+  useEffect(() => {
+    setSyncNotifier(showToast);
+    return () => setSyncNotifier(null);
+  }, [showToast]);
   
   const [search, setSearch] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
@@ -3631,7 +3636,7 @@ export default function App() {
     else if (nextStep === 'S5_Tai_Chinh_Khach_Hang') updateField = { key: 'taxNotificationDate', label: 'Ngày TB Thuế', isRequired: true };
     else if (nextStep === 'S5_1_PTDA_TiepNhan') updateField = { key: 'taxReceiptDate', label: 'Ngày nhận/cung cấp GNT / Nộp thuế', isRequired: true };
     else if (nextStep === 'S6_Nhan_So_GCN') updateField = { key: 'gcnSignedDate', label: 'Ngày trình ký/In GCN', isRequired: true };
-    else if (nextStep === 'S7_PTDA_Ban_Giao') updateField = { key: 'gcnSignedDate', label: 'Ngày trình ký/In GCN', isRequired: true };
+    else if (nextStep === 'S7_PTDA_Ban_Giao') updateField = { key: 'ptdaHandoverDate', label: 'Ngày bàn giao GCN cho PTT', isRequired: true };
     else if (nextStep === 'S7_1_PTT_Tiep_Nhan') updateField = { key: 'ptdaHandoverDate', label: 'Ngày bàn giao GCN cho PTT', isRequired: true };
     else if (nextStep === 'S7_2_Ban_Giao_Khach') updateField = { key: 'gcnReceivedDate', label: 'Ngày nhận GCN thực tế', isRequired: true };
     else if (nextStep === 'Hoan_Tat') updateField = { key: 'customerHandoverDate', label: 'Ngày BG GCN cho khách', isRequired: true };
@@ -4181,7 +4186,7 @@ export default function App() {
     // Project/Authority: PTDA responsible for processing dates (GCN milestones)
     const ptdaFields = [
       'vpdkCode', 'taxNotificationDate', 'taxNoticeProvisionDate', 'gcnSignedDate', 'taxReceiptDate',
-      'ktHandoverToPtdaDate',
+      'ktHandoverToPtdaDate', 'ptdaHandoverDate',
       'issueType', 'issueNotes', 'issueSeverity', 'gcnNumber'
     ];
 
@@ -4264,7 +4269,7 @@ export default function App() {
     });
 
     // Check thứ tự chuỗi ngày
-    const activeDates = DATE_SEQUENCE
+    const activeDates = orderDateSequence(DATE_SEQUENCE, app.workflowType)
       .map(({ key, label }) => ({ key, label, value: app[key as keyof Application] as string }))
       .filter(({ value }) => value && value !== '---' && value !== '');
 
@@ -5790,7 +5795,7 @@ useEffect(() => {
         showToast={showToast}
         dateError={bulkTransitionValidation.firstErrorOrWarning}
         validationSummary={bulkTransitionValidation}
-        isSelfService={applications.filter(a => selectedAppIds.includes(a.id)).some(a => a.isSelfService)}
+        isSelfService={!!bulkTransitionTarget && applications.filter(a => selectedAppIds.includes(a.id)).some(a => WorkflowEngine.determineTargetStep(a, bulkTransitionTarget).isJump)}
       />
 
       <BulkRejectModal

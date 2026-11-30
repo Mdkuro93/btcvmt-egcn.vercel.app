@@ -9,6 +9,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
 import { getRecordDept } from '../../utils/appUtils';
+import { WorkflowEngine } from '../../utils/workflowEngine';
 
 interface MobileRecordDetailProps {
   editAppInstance: Application;
@@ -50,9 +51,14 @@ export default function MobileRecordDetail({
 
   const nextStepName = useMemo(() => {
     if (currentStepIndex === -1 || currentStepIndex >= appWorkflowSteps.length - 1) return null;
-    if (editAppInstance?.isSelfService) return 'Hoan_Tat' as StepName;
     return appWorkflowSteps[currentStepIndex + 1];
-  }, [currentStepIndex, appWorkflowSteps, editAppInstance?.isSelfService]);
+  }, [currentStepIndex, appWorkflowSteps]);
+
+  // Khách tự làm: engine tự nhảy tới bước Bàn giao khi hợp lệ
+  const transitionPlan = useMemo(() => {
+    if (!editAppInstance || !nextStepName) return null;
+    return WorkflowEngine.determineTargetStep(editAppInstance, nextStepName);
+  }, [editAppInstance, nextStepName]);
 
   const backwardSteps = useMemo(() => {
     if (currentStepIndex <= 0) return [];
@@ -357,7 +363,7 @@ export default function MobileRecordDetail({
                               <span className="text-[9px] px-2 py-0.5 bg-indigo-500/20 text-indigo-400 rounded-md font-black uppercase border border-indigo-500/20">Chuyển tiếp</span>
                               <p className="text-xs text-indigo-100 font-bold mt-2">
                                 Bạn đang xác nhận hoàn thành bước <span className="text-indigo-400">{STEP_CONFIG[editAppInstance.currentStep]?.label}</span>. 
-                                Hồ sơ sẽ được chuyển đến: <span className="text-indigo-300 bg-indigo-900/50 px-1 rounded">{STEP_CONFIG[nextStepName]?.label}</span>
+                                Hồ sơ sẽ được chuyển đến: <span className="text-indigo-300 bg-indigo-900/50 px-1 rounded">{STEP_CONFIG[transitionPlan?.finalStep || nextStepName]?.label}</span>
                               </p>
                               
                               <div className="mt-3 space-y-1">
@@ -383,7 +389,7 @@ export default function MobileRecordDetail({
                                     </>
                                 ) : (
                                     <>
-                                      <CheckCircle size={14} /> {editAppInstance?.isSelfService ? "Chuyển thẳng đến Chờ bàn giao" : "Xác nhận chuyển bước"} <ArrowRight size={12} />
+                                      <CheckCircle size={14} /> {transitionPlan?.isJump ? "Chuyển thẳng đến Chờ bàn giao" : "Xác nhận chuyển bước"} <ArrowRight size={12} />
                                     </>
                                 )}
                               </button>

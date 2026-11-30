@@ -237,7 +237,7 @@ const STEP_TO_DATE_FIELDS: Record<string, string[]> = {
   S5_Tai_Chinh_Khach_Hang: ['taxNotificationDate'],
   S5_1_PTDA_TiepNhan: ['taxReceiptDate'],
   S6_Nhan_So_GCN: ['gcnSignedDate'],
-  S7_PTDA_Ban_Giao: ['gcnSignedDate'],
+  S7_PTDA_Ban_Giao: ['ptdaHandoverDate'],
   S7_1_PTT_Tiep_Nhan: ['ptdaHandoverDate'],
   S7_2_Ban_Giao_Khach: ['gcnReceivedDate'],
   Hoan_Tat: ['customerHandoverDate'],
@@ -253,6 +253,23 @@ const STEP_TO_DATE_FIELDS: Record<string, string[]> = {
   GD5_Cho_PTT_TiepNhan_BG: ['gcnReceivedDate'],
   GD6_Cho_BG_Khach: ['ptdaHandoverDate'],
 };
+
+/**
+ * Thứ tự ngày theo quy trình:
+ * - Quy trình S (Quy_trinh_2): PTDA bàn giao cho PTT (ptdaHandoverDate) rồi PTT mới nhận GCN (gcnReceivedDate)
+ *   → ptdaHandoverDate đứng TRƯỚC gcnReceivedDate.
+ * - Quy trình cũ (Quy_trinh_1): giữ nguyên thứ tự gcnReceivedDate rồi ptdaHandoverDate.
+ */
+export function orderDateSequence<T extends { key: string }>(list: T[], workflowType?: string): T[] {
+  if (workflowType !== 'Quy_trinh_2') return list;
+  const out = [...list];
+  const i = out.findIndex(d => d.key === 'gcnReceivedDate');
+  const j = out.findIndex(d => d.key === 'ptdaHandoverDate');
+  if (i >= 0 && j >= 0 && i < j) {
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 export function validateDateSequence(
   app: Partial<Application>,
@@ -285,7 +302,7 @@ export function validateDateSequence(
     return false;
   };
 
-  const activeDates = chronoDates
+  const activeDates = orderDateSequence(chronoDates, app.workflowType)
     .map(d => ({ ...d, value: app[d.key as keyof Application] }))
     .filter(d => !isDateEmptyOrInvalid(d.value));
 
@@ -363,4 +380,3 @@ export function validateDateSequence(
 
   return firstHistoricalWarning;
 }
-
