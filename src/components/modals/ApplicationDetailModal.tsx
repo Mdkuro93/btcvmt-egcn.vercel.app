@@ -11,7 +11,7 @@ import {
   UnitStatus,
 } from "../../types";
 import { cn } from "../../lib/utils";
-import { getRecordDept } from "../../utils/appUtils";
+import { getRecordDept, canDeptActOnRecord } from "../../utils/appUtils";
 import { WorkflowEngine } from "../../utils/workflowEngine";
 import { fetchRecordDetail } from "../../stores/useDataStore";
 import {
@@ -47,7 +47,7 @@ import {
   Camera,
   History as HistoryIcon,
 } from "lucide-react";
-import { DetailCard, StatusBadge } from "../AppSubComponents";
+import { DetailCard, StatusBadge, WorkflowBadge } from "../AppSubComponents";
 import {
   WORKFLOW_1_STEPS,
   WORKFLOW_2_STEPS,
@@ -331,9 +331,8 @@ export const ApplicationDetailModal = ({
       role === "MANAGER_ALL"
     )
       return true;
-    if (role === "MANAGER_PTT") return effectiveDept === "PTT";
-    if (role === "MANAGER_KT") return effectiveDept === "KT";
-    if (role === "MANAGER_PTDA") return effectiveDept === "PTDA";
+    if (role === "MANAGER_PTT" || role === "MANAGER_KT" || role === "MANAGER_PTDA")
+      return canDeptActOnRecord(role, currentApp, stepConfig);
     return true; // Keep true or false for other roles or standard specialists (field level isFieldEditable handles fields)
   })();
 
@@ -399,6 +398,7 @@ export const ApplicationDetailModal = ({
                     >
                       {(editApp || selectedApp).unitCode}
                     </span>
+                    <WorkflowBadge workflowType={(editApp || selectedApp).workflowType} />
                     <StatusBadge
                       status={(editApp || selectedApp).status}
                       app={editApp || selectedApp}
@@ -1664,6 +1664,18 @@ export const ApplicationDetailModal = ({
                                     handleFieldChange("taxReceiptDate", val)
                                   }
                                 />
+                                <DetailCard
+                                  theme={theme}
+                                  label="Cách nộp thuế"
+                                  value={(editApp || selectedApp).taxPaymentMethod || ""}
+                                  type="select"
+                                  editable={isFieldEditable("taxPaymentMethod")}
+                                  isEditing={isEditing}
+                                  options={["", "Khách tự nộp", "KT nộp thay khách", "KT dùng khoản đã thu"]}
+                                  onChange={(val: string) =>
+                                    handleFieldChange("taxPaymentMethod", val || undefined)
+                                  }
+                                />
                               </div>
                             </section>
 
@@ -2490,17 +2502,7 @@ export const ApplicationDetailModal = ({
                         if (app.status === "Error") {
                           const effectiveDept = getRecordDept(app, stepConfig);
 
-                          let canAction =
-                            role === "ADMIN" ||
-                            role === "DIRECTOR" ||
-                            role === "MANAGER" ||
-                            role === "MANAGER_ALL" ||
-                            (role === "MANAGER_PTT" &&
-                              effectiveDept === "PTT") ||
-                            (role === "MANAGER_KT" && effectiveDept === "KT") ||
-                            (role === "MANAGER_PTDA" &&
-                              effectiveDept === "PTDA") ||
-                            effectiveDept === role;
+                          let canAction = canDeptActOnRecord(role, app, stepConfig);
 
                           // Cô lập phân quyền cho Quy trình 1
                           if (app.workflowType === "Quy_trinh_1") {
@@ -2529,16 +2531,7 @@ export const ApplicationDetailModal = ({
 
                         const effectiveDept = getRecordDept(app, stepConfig);
 
-                        let canAction =
-                          role === "ADMIN" ||
-                          role === "DIRECTOR" ||
-                          role === "MANAGER" ||
-                          role === "MANAGER_ALL" ||
-                          (role === "MANAGER_PTT" && effectiveDept === "PTT") ||
-                          (role === "MANAGER_KT" && effectiveDept === "KT") ||
-                          (role === "MANAGER_PTDA" &&
-                            effectiveDept === "PTDA") ||
-                          effectiveDept === role;
+                        let canAction = canDeptActOnRecord(role, app, stepConfig);
 
                         // Cô lập phân quyền cho Quy trình 1
                         if (app.workflowType === "Quy_trinh_1") {

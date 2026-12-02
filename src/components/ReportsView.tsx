@@ -23,7 +23,7 @@ import {
 import { Application, Project, StepName, UnitStatus } from '../types';
 import { cn } from '../lib/utils';
 import { motion } from 'motion/react';
-import { calculateSLA } from '../utils/statusEngine';
+import { calculateSLA, computeUltimateStatus } from '../utils/statusEngine';
 import { REGION_ORDER, STEP_CONFIG as INITIAL_STEP_CONFIG } from '../constants';
 import { determineStatusFromStep } from '../utils/appUtils';
 import ErrorReportView from './ErrorReportView';
@@ -702,25 +702,13 @@ export default function ReportsView({
       COMPLETED: [] as Application[] 
     };
 
+    const STAGE_KEY: Record<string, keyof typeof stages> = {
+      '1. ĐANG CHUẨN BỊ': 'PREPARING', '2. CHỜ NỘP VPĐK': 'AWAITING_SUBMISSION', '3. ĐÃ NỘP VPĐK': 'SUBMITTED',
+      '4. CHỜ THÔNG BÁO THUẾ': 'TAX_WARNING', '5. CHỜ HOÀN THÀNH NVTC': 'AWAITING_FINANCE', '6. ĐÃ NỘP THUẾ': 'TAX_PAID',
+      '7. ĐÃ CÓ GCN': 'GCN_READY', '8. CHỜ BÀN GIAO': 'WAITING_HANDOVER', '9. HOÀN TẤT': 'COMPLETED'
+    };
     loanApps.forEach(r => {
-      if (r.customerHandoverDate || r.currentStep === 'Hoan_Tat') stages.COMPLETED.push(r);
-      else if (r.currentStep === 'S7_2_Ban_Giao_Khach' || r.currentStep === 'GD6_Cho_BG_Khach' || r.currentStep === 'S7_PTDA_Ban_Giao' || r.currentStep === 'S7_1_PTT_Tiep_Nhan') stages.WAITING_HANDOVER.push(r);
-      else if (r.gcnSignedDate || r.currentStep === 'S6_Nhan_So_GCN' || r.currentStep === 'GD5_Cho_GCN' || r.currentStep === 'GD5_Cho_PTT_TiepNhan_BG' || r.currentStep === 'GD5_Cho_Ky_In_GCN') stages.GCN_READY.push(r);
-      else if (r.taxReceiptDate || r.currentStep === 'S5_1_PTDA_TiepNhan' || r.currentStep === 'GD4_Cho_KT_TiepNhan_LaySo') stages.TAX_PAID.push(r);
-      else if (r.taxNotificationDate || r.currentStep === 'S5_Tai_Chinh_Khach_Hang' || r.currentStep === 'GD4_Cho_Nop_NVTC') stages.AWAITING_FINANCE.push(r);
-      else if (r.submissionDate || r.currentStep === 'S3_Nop_VPDK' || r.currentStep === 'GD3_Nop_VPDK') {
-        const subDate = new Date(r.submissionDate || today);
-        const daysDiff = (today.getTime() - subDate.getTime()) / (1000 * 60 * 60 * 24);
-        if (daysDiff > 7) stages.TAX_WARNING.push(r);
-        else stages.SUBMITTED.push(r);
-      }
-      else if (
-        r.currentStep === 'S2_KT_Tiep_Nhan' || 
-        r.currentStep === 'S2_KT_Ban_giao' || 
-        r.currentStep === 'GD2_Cho_Nop_VPDK' || 
-        (r.accountingHandoverDate && r.currentStep !== 'GD1_Cho_KT_TiepNhan' && r.currentStep !== 'GD1_ChuanBi' && r.currentStep !== 'S1_ChuanBi')
-      ) stages.AWAITING_SUBMISSION.push(r);
-      else stages.PREPARING.push(r);
+      stages[STAGE_KEY[computeUltimateStatus(r)] || 'PREPARING'].push(r);
     });
 
     const createStageItem = (name: string, list: Application[], color: string) => {

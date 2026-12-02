@@ -10,7 +10,7 @@ import { calculateSLA } from './utils/statusEngine';
 import { diffDays, todayYmd, toLocalYmd } from './utils/dateUtils';
 import { buildFlags } from './utils/flagUtils';
 import { mapFromSnakeCase, mapToSnakeCase, mapUserFromSnakeCase, mapUserToSnakeCase, safeParse, mapNotificationToSnakeCase } from './utils/mappers';
-import { calculateDaysDiff, calculateDaysBetweenDates, getPhaseIndex, getTaxStatus, getOverdueInfo, inferStepFromDates, validateDateSequence, orderDateSequence, validateSkippedSteps, generateUUID } from './utils/appUtils';
+import { calculateDaysDiff, calculateDaysBetweenDates, getPhaseIndex, getTaxStatus, getOverdueInfo, inferStepFromDates, validateDateSequence, orderDateSequence, SHARED_STEP_DEPTS, validateSkippedSteps, generateUUID } from './utils/appUtils';
 import { WorkflowEngine } from './utils/workflowEngine';
 import { StatCard, StatusBadge, DetailCard, FestiveBranding, PrintStyles } from './components/AppSubComponents';
 
@@ -1985,6 +1985,8 @@ export default function App() {
     }
   };
 
+  const notifyDepts = (dept: string, step: string): string[] => Array.from(new Set([dept, ...(SHARED_STEP_DEPTS[step] || [])]));
+
   const notifyNextDepartment = async (app: Application, targetStep: StepName) => {
     const step = stepConfig[targetStep] || INITIAL_STEP_CONFIG[targetStep];
     const targetDept = step.dept;
@@ -1994,7 +1996,7 @@ export default function App() {
     
     // Find all users in the target department
     const targetUsers = users.filter(u => 
-      u.dept === targetDept && 
+      notifyDepts(targetDept, targetStep).includes(u.dept) && 
       u.id !== currentUser?.id &&
       typeof u.id === 'string' &&
       u.id.length === 36 &&
@@ -2027,7 +2029,7 @@ export default function App() {
     appsToSync.forEach(app => {
       const appProjectId = app.projectId || projects.find(p => p.name === app.projectName)?.id;
       users.filter(u => 
-        u.dept === targetDept && 
+        notifyDepts(targetDept, targetStep).includes(u.dept) && 
         u.id !== currentUser?.id &&
         typeof u.id === 'string' &&
         u.id.length === 36 &&
@@ -2060,7 +2062,7 @@ export default function App() {
     appsToSync.forEach(app => {
       const appProjectId = app.projectId || projects.find(p => p.name === app.projectName)?.id;
       const targetUsers = users.filter(u => 
-        u.dept === targetDept && 
+        notifyDepts(targetDept, targetStep).includes(u.dept) && 
         u.id !== currentUser?.id &&
         typeof u.id === 'string' &&
         u.id.length === 36 &&
@@ -3385,6 +3387,7 @@ export default function App() {
       } else if (userRole === 'PTDA' || userRole === 'MANAGER_PTDA') {
         headers = [
           "Dự án", "Mã lô/căn",
+          "Ngày nộp VPĐK",
           "Ngày TB Thuế",
           "Ngày cấp TB Thuế", 
           "Ngày đóng thuế",
@@ -3392,6 +3395,7 @@ export default function App() {
           "Ngày nộp hồ sơ NVTC vào VPĐK",
           "Ngày trình ký GCN",
           "Ngày nhận GCN thực tế",
+          "Ngày BG P.TDA",
           "Phân loại sai sót",
           "Mức độ sai sót",
           "Ghi chú sai sót"
@@ -3399,6 +3403,7 @@ export default function App() {
         data = sourceApps.map(app => [
           app.projectName,
           app.unitCode,
+          formatExcelDate(app.submissionDate),
           formatExcelDate(app.taxNotificationDate),
           formatExcelDate(app.taxNoticeProvisionDate),
           formatExcelDate(app.taxReceiptDate),
@@ -3406,6 +3411,7 @@ export default function App() {
           formatExcelDate(app.taxVpdkSubmissionDate),
           formatExcelDate(app.gcnSignedDate),
           formatExcelDate(app.gcnReceivedDate),
+          formatExcelDate(app.ptdaHandoverDate),
           app.issueType && app.issueType !== 'None' ? app.issueType : '',
           app.issueSeverity || '',
           app.issueNotes || ''
@@ -3823,7 +3829,7 @@ export default function App() {
   const handleBulkResolveIssues = async () => {
     setIsSavingApp(true);
     const result = await bulkResolveIssues(new Set(selectedAppIds));
-    showToast(result.message, result.success ? 'success' : 'error');
+    showToast(result.message, result.success ? (result.warn ? 'warning' : 'success') : 'error');
     setIsSavingApp(false);
   };
 
@@ -4085,7 +4091,7 @@ export default function App() {
     if (result.success && result.finalApp) {
       setSelectedApp(result.finalApp);
     }
-    showToast(result.message, result.success ? 'success' : 'error');
+    showToast(result.message, result.success ? (result.warn ? 'warning' : 'success') : 'error');
     setIsSavingApp(false);
   };
 
@@ -4172,13 +4178,13 @@ export default function App() {
     const pttFields = [
       'customerName', 'contractSignerType', 'phoneNumber', 'loanStatus', 'bankCommitmentDeadline', 'propertyType', 
       'contractSigningDate', 'receivedDate', 'isSelfService', 'customerHandoverDate', 'taxNotificationReceivedDate', 'accountingHandoverDate', 'staffName',
-      'gcnReceivedDate', 'taxReceiptDate', 'handoverApartmentDate', 'gcnNumber'
+      'gcnReceivedDate', 'taxReceiptDate', 'taxPaymentMethod', 'handoverApartmentDate', 'gcnNumber'
     ];
 
     // Financial & Tax & Authority Submission: KT responsible for processing according to function (Tax/Accounting)
     const ktFields = [
       'contractSigningDate', 'submissionLocation', 'vpdkCode', 'submissionDate',
-      'taxReceiptDate', 'taxVpdkSubmissionDate', 'taxPaymentStatus',
+      'taxReceiptDate', 'taxPaymentMethod', 'taxVpdkSubmissionDate', 'taxPaymentStatus',
       'gcnReceivedDate', 'ptdaHandoverDate', 'ktHandoverToPtdaDate',
       'issueType', 'issueNotes', 'issueSeverity', 'gcnNumber'
     ];

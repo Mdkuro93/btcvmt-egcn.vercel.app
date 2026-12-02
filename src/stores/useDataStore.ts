@@ -82,6 +82,38 @@ export const isMissingSlaSchemaColumnError = (err: any): boolean => {
   return mentionsNewCol && (code === '42703' || code === 'PGRST204' || msg.includes('does not exist') || msg.includes('could not find'));
 };
 
+// Gửi thông báo tới nhân viên một bộ phận (best-effort: lỗi gửi không làm hỏng luồng chính).
+// Từ 3 hồ sơ trở lên gom thành 1 thông báo/người để không dội thông báo.
+const notifyDeptUsers = async (
+  users: any[],
+  excludeUserId: any,
+  dept: string,
+  title: string,
+  items: { appId: any; unitCode: string; message: string }[],
+  stepLabel: string
+) => {
+  try {
+    if (!dept || items.length === 0) return;
+    const recipients = users.filter(u => u.dept === dept && u.id !== excludeUserId && (u.status === undefined || u.status === 'Active'));
+    if (recipients.length === 0) return;
+    const rows = recipients.flatMap(u => {
+      if (items.length <= 2) {
+        return items.map(it => ({ recipientId: u.id, title, message: it.message, type: 'Info', appId: it.appId }));
+      }
+      const codes = items.map(i => i.unitCode).slice(0, 8).join(', ') + (items.length > 8 ? '...' : '');
+      return [{ recipientId: u.id, title, message: `${items.length} hồ sơ đã khắc phục xong và quay lại bước "${stepLabel}", đề nghị tiếp nhận: ${codes}`, type: 'Info', appId: items[0].appId }];
+    });
+    await Promise.allSettled(rows.map(async n => {
+      const s: any = mapNotificationToSnakeCase(n as any);
+      if (s.id) delete s.id;
+      const { error } = await supabase.from('notifications').insert(s);
+      if (error && error.code !== '23503') console.error('Lỗi gửi thông báo khắc phục:', error);
+    }));
+  } catch (e) {
+    console.error('notifyDeptUsers lỗi:', e);
+  }
+};
+
 export const sanitizeRecordPayload = (snakeObj: Record<string, any>): Record<string, any> => {
   if (slaAnchorColumnsAvailable) return snakeObj;
   const clone = { ...snakeObj };
@@ -558,8 +590,8 @@ interface DataState {
     issueNote: string
   ) => Promise<{ success: boolean; message: string }>;
   resolveIssue: (appId: string) => Promise<{ success: boolean; message: string; finalApp?: Application }>;
-  resolveError: (app: Application) => Promise<{ success: boolean; message: string; finalApp?: Application }>;
-  bulkResolveIssues: (selectedIds: Set<string | number>) => Promise<{ success: boolean; message: string }>;
+  resolveError: (app: Application) => Promise<{ success: boolean; message: string; finalApp?: Application; warn?: boolean }>;
+  bulkResolveIssues: (selectedIds: Set<string | number>) => Promise<{ success: boolean; message: string; warn?: boolean }>;
   proposeException: (appId: string, reason: string) => Promise<{ success: boolean; message: string; finalApp?: Application }>;
   approveException: (appId: string, notes: string) => Promise<{ success: boolean; message: string; finalApp?: Application }>;
   stepTransition: (
@@ -979,7 +1011,23 @@ export const useDataStore = create<DataState>((set, get) => ({
       setApplications(prev => prev.map(a => a.id === app.id ? finalApp : a));
       setDashboardApps(prev => prev.map(a => a.id === app.id ? finalApp : a));
 
-      return { success: true, message: 'Đã phục hồi trạng thái và đồng bộ Supabase thành công.', finalApp };
+      const stepLabelNow = (stepConfig[targetStepId] || INITIAL_STEP_CONFIG[targetStepId])?.label || targetStepId;
+      if (returnedToPreviousStep) {
+        const targetCfg = stepConfig[targetStepId] || INITIAL_STEP_CONFIG[targetStepId];
+        await notifyDeptUsers(
+          get().users, currentUser?.id, getRecordDept(finalApp, stepConfig) || targetCfg?.dept,
+          'Hồ sơ đã khắc phục, quay lại bước của bạn',
+          [{ appId: app.id, unitCode: app.unitCode, message: `Hồ sơ ${app.unitCode} đã khắc phục xong và quay lại bước "${stepLabelNow}". Đề nghị tiếp nhận xử lý.` }],
+          stepLabelNow
+        );
+        return { success: true, message: `Đã khắc phục xong. Hồ sơ quay lại bước "${stepLabelNow}" và đã báo bộ phận tiếp nhận.`, finalApp };
+      }
+      return {
+        success: true,
+        warn: true,
+        message: `⚠️ Đã xác nhận khắc phục, nhưng hồ sơ không có thông tin bước cũ nên vẫn đang ở "${stepLabelNow}". Cần chuyển lại bước thủ công.`,
+        finalApp
+      };
     } catch (error) {
       console.error('Supabase resolve error:', error);
       return { success: false, message: 'Lỗi khi lưu trạng thái phục hồi lên Supabase.' };
@@ -1056,7 +1104,31 @@ export const useDataStore = create<DataState>((set, get) => ({
         return prev.map(a => validIds.has(a.id) ? finalApps.find(f => f.id === a.id) || a : a);
       });
 
-      return { success: true, message: `Đã xác nhận khắc phục thành công cho ${updatedApps.length} hồ sơ.` };
+      const backCount = updatedApps.filter((u, i) => u.currentStep !== appsToResolve[i].currentStep).length;
+      const stayCount = updatedApps.length - backCount;
+
+      // Báo cho bộ phận nhận lại hồ sơ (gom theo bộ phận và bước)
+      const groups = new Map<string, { dept: string; label: string; items: { appId: any; unitCode: string; message: string }[] }>();
+      updatedApps.forEach((u, i) => {
+        if (u.currentStep === appsToResolve[i].currentStep) return;
+        const dept = getRecordDept(u, stepConfig);
+        const label = (stepConfig[u.currentStep] || INITIAL_STEP_CONFIG[u.currentStep])?.label || u.currentStep;
+        const key = `${dept}|${u.currentStep}`;
+        if (!groups.has(key)) groups.set(key, { dept, label, items: [] });
+        groups.get(key)!.items.push({ appId: u.id, unitCode: u.unitCode, message: `Hồ sơ ${u.unitCode} đã khắc phục xong và quay lại bước "${label}". Đề nghị tiếp nhận xử lý.` });
+      });
+      for (const g of groups.values()) {
+        await notifyDeptUsers(get().users, currentUser?.id, g.dept, 'Hồ sơ đã khắc phục, quay lại bước của bạn', g.items, g.label);
+      }
+
+      if (stayCount > 0) {
+        return {
+          success: true,
+          warn: true,
+          message: `Đã xác nhận khắc phục ${updatedApps.length} hồ sơ: ${backCount} hồ sơ quay lại bước cũ (đã báo bộ phận nhận). ⚠️ ${stayCount} hồ sơ không có thông tin bước cũ nên vẫn ở bước hiện tại, cần chuyển lại bước thủ công.`
+        };
+      }
+      return { success: true, message: `Đã xác nhận khắc phục ${updatedApps.length} hồ sơ, tất cả quay lại bước cũ và đã báo bộ phận nhận.` };
     } catch (e) {
       console.error('Bulk resolve error:', e);
       return { success: false, message: 'Lỗi khi cập nhật trạng thái hàng loạt.' };

@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
-import { getRecordDept } from '../../utils/appUtils';
+import { getRecordDept, canDeptActOnRecord } from '../../utils/appUtils';
 import { WorkflowEngine } from '../../utils/workflowEngine';
 
 interface MobileRecordDetailProps {
@@ -68,21 +68,7 @@ export default function MobileRecordDetail({
   const isUserAuthorizedToTransition = useMemo(() => {
     if (!editAppInstance || !currentUser) return false;
     
-    const effectiveDept = getRecordDept(editAppInstance, STEP_CONFIG);
-
-    if (
-      currentUser.dept === 'ADMIN' || 
-      currentUser.dept === 'DIRECTOR' || 
-      currentUser.dept === 'MANAGER' || 
-      currentUser.dept === 'MANAGER_ALL' ||
-      (currentUser.dept === 'MANAGER_PTT' && effectiveDept === 'PTT') ||
-      (currentUser.dept === 'MANAGER_KT' && effectiveDept === 'KT') ||
-      (currentUser.dept === 'MANAGER_PTDA' && effectiveDept === 'PTDA')
-    ) {
-      return true;
-    }
-    
-    return effectiveDept === currentUser.dept;
+    return canDeptActOnRecord(currentUser.dept, editAppInstance, STEP_CONFIG);
   }, [editAppInstance, currentUser]);
 
   const handleMoveForward = async () => {

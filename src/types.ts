@@ -164,6 +164,7 @@ export type Application = {
   
   // New fields
   taxNoticeProvisionDate?: string; // Ngày cung cấp TB Thuế
+  taxPaymentMethod?: string; // Cách nộp thuế: Khách tự nộp / KT nộp thay / KT dùng khoản đã thu
   taxVpdkSubmissionDate?: string; // Ngày KT nộp hồ sơ NVTC & hồ sơ lấy sổ vô VPĐK
   gcnSignedDate?: string; // Ngày hoàn thành in / trình ký GCN
   issueType?: IssueType;

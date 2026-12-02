@@ -1,11 +1,11 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
-import { StatusBadge } from '../AppSubComponents';
+import { StatusBadge, WorkflowBadge } from '../AppSubComponents';
 import { Application } from '../../types';
 import { formatDate } from '../../utils/dateUtils';
 import { isMissingCoreInfo } from '../../utils/flagUtils';
-import { getRecordDept } from '../../utils/appUtils';
+import { getRecordDept, canDeptActOnRecord } from '../../utils/appUtils';
 import { WorkflowEngine } from '../../utils/workflowEngine';
 import { getNextStep, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS } from '../../constants';
 import { calculateSLA } from '../../utils/statusEngine';
@@ -525,15 +525,7 @@ export const ApplicationsTab = ({
                               const nextStep = getNextStep(firstApp.currentStep, workflowType);
                               const effectiveDept = getRecordDept(firstApp, stepConfig);
                               
-                              const canHandleStep = 
-                                userRole === 'ADMIN' || 
-                                userRole === 'DIRECTOR' || 
-                                userRole === 'MANAGER' || 
-                                userRole === 'MANAGER_ALL' ||
-                                (userRole === 'MANAGER_PTT' && effectiveDept === 'PTT') ||
-                                (userRole === 'MANAGER_KT' && effectiveDept === 'KT') ||
-                                (userRole === 'MANAGER_PTDA' && effectiveDept === 'PTDA') ||
-                                effectiveDept === userRole;
+                              const canHandleStep = canDeptActOnRecord(userRole, firstApp, stepConfig);
                               
                               const isPrivileged = ['ADMIN', 'DIRECTOR', 'MANAGER_ALL'].includes(userRole);
                               const hasTransitionPermission = canHandleStep || isPrivileged;
@@ -911,6 +903,7 @@ export const ApplicationsTab = ({
                                         <Star size={12} className={cn(app.isPriority && "drop-shadow-[0_0_4px_rgba(245,158,11,0.5)]")} />
                                       </button>
                                       <span className={cn("text-[13px] font-medium", theme === 'light' ? "text-slate-900" : "text-white")}>{app.unitCode}</span>
+                                      <WorkflowBadge workflowType={app.workflowType} />
                                       {app.isRejected && app.currentStep === 'S1_ChuanBi' && (
                                         <span className="animate-pulse flex items-center gap-1 text-[9px] bg-rose-500 text-white px-1 py-0.5 rounded-full font-medium uppercase tracking-tight">
                                           <RotateCcw size={8} /> Trả về

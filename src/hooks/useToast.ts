@@ -18,7 +18,7 @@ export function useToast() {
     setToast({ message, type });
     timerRef.current = setTimeout(() => {
       setToast(null);
-    }, type === 'error' || type === 'warning' ? 8000 : 3000);
+    }, (type === "error" || type === "warning") ? 8000 : 3000);
   }, []);
 
   useEffect(() => {

@@ -4,6 +4,22 @@ import { WORKFLOW_1_STEPS, WORKFLOW_2_STEPS, STEP_CONFIG } from '../constants';
 
 export { calculateDaysDiff };
 
+// Bước dùng chung: nhiều bộ phận cùng được thao tác (không đổi bộ phận hiển thị/thống kê của hồ sơ).
+// B5 Quy trình S (căn hộ): PTT đôn đốc khách hoặc Kế toán nộp thay / nộp từ khoản đã thu trước.
+export const SHARED_STEP_DEPTS: Record<string, string[]> = {
+  S5_Tai_Chinh_Khach_Hang: ['PTT', 'KT'],
+};
+
+// Người dùng (theo role/dept) có được thao tác chuyển bước / xử lý hồ sơ này không.
+export const canDeptActOnRecord = (role: string | undefined | null, app: any, stepConfig?: any): boolean => {
+  if (!role || !app) return false;
+  if (['ADMIN', 'DIRECTOR', 'MANAGER', 'MANAGER_ALL'].includes(role)) return true;
+  const baseRole = role.startsWith('MANAGER_') ? role.slice('MANAGER_'.length) : role;
+  if (baseRole === getRecordDept(app, stepConfig)) return true;
+  const step = app.currentStep || app.current_step || '';
+  return (SHARED_STEP_DEPTS[step] || []).includes(baseRole);
+};
+
 export const getRecordDept = (app: any, stepConfig?: any): string => {
   if (!app) return '---';
   const currentStep = app.currentStep || app.current_step || '';
@@ -254,20 +270,12 @@ const STEP_TO_DATE_FIELDS: Record<string, string[]> = {
   GD6_Cho_BG_Khach: ['ptdaHandoverDate'],
 };
 
-/**
- * Thứ tự ngày theo quy trình:
- * - Quy trình S (Quy_trinh_2): PTDA bàn giao cho PTT (ptdaHandoverDate) rồi PTT mới nhận GCN (gcnReceivedDate)
- *   → ptdaHandoverDate đứng TRƯỚC gcnReceivedDate.
- * - Quy trình cũ (Quy_trinh_1): giữ nguyên thứ tự gcnReceivedDate rồi ptdaHandoverDate.
- */
 export function orderDateSequence<T extends { key: string }>(list: T[], workflowType?: string): T[] {
   if (workflowType !== 'Quy_trinh_2') return list;
   const out = [...list];
   const i = out.findIndex(d => d.key === 'gcnReceivedDate');
   const j = out.findIndex(d => d.key === 'ptdaHandoverDate');
-  if (i >= 0 && j >= 0 && i < j) {
-    [out[i], out[j]] = [out[j], out[i]];
-  }
+  if (i >= 0 && j >= 0 && i < j) { [out[i], out[j]] = [out[j], out[i]]; }
   return out;
 }
 

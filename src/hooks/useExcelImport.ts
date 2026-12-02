@@ -6,6 +6,7 @@ import { mapFromSnakeCase } from '../utils/mappers';
 import { getActiveRecordSelect, isMissingSlaSchemaColumnError, markSlaColumnsUnavailable } from '../stores/useDataStore';
 import { calculateDaysDiff, calculateDaysBetweenDates, getPhaseIndex, getTaxStatus, getOverdueInfo, inferStepFromDates, determineStatusFromStep, validateSkippedSteps, validateDateSequence, generateUUID } from '../utils/appUtils';
 import { STEP_CONFIG as INITIAL_STEP_CONFIG, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS } from '../constants';
+import { IMPORT_FIELD_LABELS, IMPORT_TRACKED_FIELDS, IMPORT_MILESTONE_FIELDS, getImportAllowedFields } from '../utils/importRules';
 
 export function useExcelImport({
   applications,
@@ -787,6 +788,53 @@ export function useExcelImport({
              if (updatedApp.propertyType === 'Can_Ho' && !updatedApp.handoverApartmentDate) {
                warnings.push(`Căn ${updatedApp.unitCode}: Thiếu Ngày bàn giao căn hộ thực tế (Loại tài sản: Căn hộ).`);
              }
+             // ===== KIỂM SOÁT ĐẦU VÀO: ĐỎ (chặn cả file) / VÀNG (cảnh báo) =====
+             if (changes.length > 0) {
+               const rowTag = `Dòng ${idx + 2} (Căn ${updatedApp.unitCode})`;
+               const changedKeys = IMPORT_TRACKED_FIELDS.filter(
+                 k => normYMD((updatedApp as any)[k]) !== normYMD((existingApp as any)[k])
+               );
+               const changedMilestones = changedKeys.filter(k => IMPORT_MILESTONE_FIELDS.includes(k));
+               const lbl = (ks: string[]) => ks.map(k => `"${IMPORT_FIELD_LABELS[k] || k}"`).join(', ');
+
+               // ĐỎ 1: sửa cột không thuộc quyền bộ phận
+               const allowedFields = getImportAllowedFields(userRole);
+               if (allowedFields) {
+                 const outOfRole = changedKeys.filter(k => !allowedFields.includes(k));
+                 if (outOfRole.length > 0) {
+                   errors.push(`${rowTag}: tài khoản ${userRole} không được sửa cột ${lbl(outOfRole)}. Hãy xóa cột/giá trị này khỏi file hoặc nhờ đúng bộ phận cập nhật.`);
+                   return;
+                 }
+               }
+               // ĐỎ 2: hồ sơ đang bị trả về / có lỗi mà file lại đổi ngày mốc
+               const isOpenIssue = Boolean(existingApp.isRejected) || existingApp.status === 'Error';
+               if (isOpenIssue && changedMilestones.length > 0 && !hasAdminImportPrivilege) {
+                 errors.push(`${rowTag}: hồ sơ đang bị trả về/có sai sót. Cần khắc phục trước rồi mới nạp ngày ${lbl(changedMilestones)}.`);
+                 return;
+               }
+               // ĐỎ 3: hồ sơ đã hoàn tất mà file đổi ngày mốc
+               const isClosed = existingApp.currentStep === 'Hoan_Tat' || existingApp.status === 'Completed';
+               if (isClosed && changedMilestones.length > 0 && !hasAdminImportPrivilege) {
+                 errors.push(`${rowTag}: hồ sơ đã hoàn tất, không đổi ngày ${lbl(changedMilestones)}. Liên hệ quản trị nếu cần điều chỉnh.`);
+                 return;
+               }
+               // ĐỎ 4: ngày sai thứ tự / ngày ở tương lai (nếu lỗi đã có từ trước thì chỉ cảnh báo vàng)
+               if (changedMilestones.length > 0) {
+                 const seqNew = validateDateSequence(updatedApp as Application);
+                 if (seqNew && !seqNew.startsWith('⚠️')) {
+                   const seqOld = validateDateSequence(existingApp as Application);
+                   if (seqNew === seqOld) {
+                     warnings.push(`${rowTag}: dữ liệu ngày cũ của hồ sơ vốn đã lệch ("${seqNew}"), nên rà soát.`);
+                   } else {
+                     errors.push(`${rowTag}: ${seqNew}.`);
+                     return;
+                   }
+                 } else if (seqNew) {
+                   warnings.push(`${rowTag}: ${seqNew.replace(/^⚠️\s*/, '')}`);
+                 }
+               }
+             }
+
              if (changes.length > 0) {
                 if (updatedApp.status !== 'Error') {
                   const inferred = inferStepFromDates(updatedApp, slaConfig, 'IMPORT');
@@ -920,6 +968,13 @@ export function useExcelImport({
                 }
              }
 
+             // KT và PTDA chỉ cập nhật hồ sơ có sẵn tại bước của mình, không được tạo hồ sơ mới.
+             const importBaseRole = String(userRole || '').replace('MANAGER_', '');
+             if (importBaseRole === 'KT' || importBaseRole === 'PTDA') {
+               errors.push(`Dòng ${idx + 2}: Căn "${unitCode}" chưa có trong hệ thống. Bộ phận ${importBaseRole === 'KT' ? 'Kế toán' : 'PTDA'} chỉ được cập nhật hồ sơ có sẵn, không được tạo mới — hồ sơ mới do PTT (hoặc Quản lý) tạo.`);
+               return;
+             }
+
              const parentProject = matchedProject; // Use the already matched project object
              const inheritedWorkflowType = parentProject?.workflowType || 'Quy_trinh_1';
              const initialStep = inheritedWorkflowType === 'Quy_trinh_2' ? 'S1_ChuanBi' : 'GD1_ChuanBi';
@@ -1021,6 +1076,17 @@ export function useExcelImport({
                warnings.push(`Căn ${newApp.unitCode}: Thiếu Ngày bàn giao căn hộ thực tế (Loại tài sản: Căn hộ).`);
              }
 
+             // ĐỎ: hồ sơ mới có ngày sai thứ tự / ở tương lai
+             {
+               const seqNew = validateDateSequence(newApp as Application);
+               if (seqNew && !seqNew.startsWith('⚠️')) {
+                 errors.push(`Dòng ${idx + 2} (Căn ${newApp.unitCode}): ${seqNew}.`);
+                 return;
+               } else if (seqNew) {
+                 warnings.push(`Dòng ${idx + 2} (Căn ${newApp.unitCode}): ${seqNew.replace(/^⚠️\s*/, '')}`);
+               }
+             }
+
              const inferred = inferStepFromDates(newApp as Application, slaConfig, 'IMPORT');
              
              // THÊM: Validate bước bị nhảy cóc
@@ -1098,7 +1164,7 @@ export function useExcelImport({
           }
         });
 
-        if (appsToUpdate.length === 0 && appsToCreate.length === 0) {
+        if (appsToUpdate.length === 0 && appsToCreate.length === 0 && errors.length === 0) {
           showToast('Không có dữ liệu mới hoặc thay đổi hợp lệ trong file.', 'info');
           if (warnings.length > 0) {
             alert("Các cảnh báo trong file:\n" + warnings.join('\n'));

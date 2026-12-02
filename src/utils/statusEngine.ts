@@ -779,8 +779,38 @@ export function isOverdue(app: any, stepConfig?: any, slaConfig?: any): boolean 
   return calculateSLA(app, stepConfig, slaConfig).isOverdue;
 }
 
+// Giai đoạn theo BƯỚC HIỆN TẠI (nguồn sự thật duy nhất). Ngày cột mốc chỉ dùng khi không nhận ra bước.
+// Lý do: hồ sơ trả về/nhập Excel có thể còn sót ngày của bước sau → xếp theo ngày sẽ lệch với báo cáo chi tiết.
+const STEP_TO_STAGE: Record<string, string> = {
+  S1_ChuanBi: '1. ĐANG CHUẨN BỊ', GD1_ChuanBi: '1. ĐANG CHUẨN BỊ',
+  S2_KT_Tiep_Nhan: '2. CHỜ NỘP VPĐK', S2_KT_Ban_giao: '2. CHỜ NỘP VPĐK',
+  GD1_Cho_KT_TiepNhan: '2. CHỜ NỘP VPĐK', GD2_Cho_Nop_VPDK: '2. CHỜ NỘP VPĐK',
+  S4_Cho_Thong_Bao_Thue: '4. CHỜ THÔNG BÁO THUẾ',
+  S5_Tai_Chinh_Khach_Hang: '5. CHỜ HOÀN THÀNH NVTC', GD4_Cho_Nop_NVTC: '5. CHỜ HOÀN THÀNH NVTC',
+  S5_1_PTDA_TiepNhan: '6. ĐÃ NỘP THUẾ', GD4_Cho_KT_TiepNhan_LaySo: '6. ĐÃ NỘP THUẾ',
+  S6_Nhan_So_GCN: '7. ĐÃ CÓ GCN', GD5_Cho_Ky_In_GCN: '7. ĐÃ CÓ GCN', GD5_Cho_GCN: '7. ĐÃ CÓ GCN',
+  S7_PTDA_Ban_Giao: '8. CHỜ BÀN GIAO', S7_1_PTT_Tiep_Nhan: '8. CHỜ BÀN GIAO', S7_2_Ban_Giao_Khach: '8. CHỜ BÀN GIAO',
+  GD5_Cho_PTT_TiepNhan_BG: '8. CHỜ BÀN GIAO', GD6_Cho_BG_Khach: '8. CHỜ BÀN GIAO',
+  Hoan_Tat: '9. HOÀN TẤT',
+};
+
 export const computeUltimateStatus = (app: any): string => {
   const isV = (val: any) => val && val !== '---' && val !== 'None' && String(val).trim() !== '';
+
+  const stepNow = app.currentStep || app.current_step || '';
+  if (app.status === 'Completed' || stepNow === 'Hoan_Tat') return '9. HOÀN TẤT';
+  if (stepNow === 'S3_Nop_VPDK' || stepNow === 'GD3_Nop_VPDK') {
+    const rejected = app.isRejected || app.is_rejected;
+    const noti = app.taxNotificationDate || app.tax_notification_date || app.taxNotificationReceivedDate || app.tax_notification_received_date;
+    if (!rejected && isV(noti)) return '5. CHỜ HOÀN THÀNH NVTC';
+    const subDate = app.submissionDate || app.submission_date;
+    if (!rejected && isV(subDate)) {
+      const daysDiff = (new Date().getTime() - new Date(subDate).getTime()) / (1000 * 60 * 60 * 24);
+      if (daysDiff > 7) return '4. CHỜ THÔNG BÁO THUẾ';
+    }
+    return '3. ĐÃ NỘP VPĐK';
+  }
+  if (STEP_TO_STAGE[stepNow]) return STEP_TO_STAGE[stepNow];
 
   // Fallback for lightweight select where major milestone dates are empty/missing but status is present
   const hasNoDates = !isV(app.customerHandoverDate) && 

@@ -291,3 +291,19 @@ export const PrintStyles = () => (
     }
   `}</style>
 );
+
+// Nhãn quy trình của hồ sơ: S = quy trình căn hộ cao tầng (B1…B7.2), GĐ = quy trình 6 giai đoạn cũ.
+export const WorkflowBadge = ({ workflowType }: { workflowType?: string }) => {
+  const isS = workflowType === 'Quy_trinh_2';
+  return (
+    <span
+      title={isS ? 'Quy trình S (căn hộ cao tầng): B1 → B7.2' : 'Quy trình GĐ (6 giai đoạn): GĐ1 → GĐ6'}
+      className={cn(
+        'inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-tight border',
+        isS ? 'bg-indigo-500/15 text-indigo-600 border-indigo-500/30' : 'bg-amber-500/15 text-amber-700 border-amber-500/30'
+      )}
+    >
+      {isS ? 'QT S' : 'QT GĐ'}
+    </span>
+  );
+};

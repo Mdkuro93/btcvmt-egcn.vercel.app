@@ -65,7 +65,11 @@ export default function BulkTransitionModal({
   const errorsList = validationSummary?.errors || (dateError && !isDateWarning ? [dateError] : []);
   const eligibleCount = validationSummary ? validationSummary.eligibleCount : (errorsList.length > 0 ? 0 : selectedCount);
 
+  const [confirmSameBatch, setConfirmSameBatch] = React.useState(false);
+  const needBatchConfirm = selectedCount > 1;
+
   const isConfirmDisabled = Boolean(
+    (needBatchConfirm && !confirmSameBatch) ||
     (updateField?.isRequired !== false && updateField && !value) ||
     (targetStep === 'S2_KT_Ban_giao' && !ktHandover) ||
     (validationSummary ? eligibleCount === 0 : (dateError && !isDateWarning))
@@ -166,6 +170,28 @@ export default function BulkTransitionModal({
                     )}
                   />
                 </div>
+              </div>
+            )}
+
+            {needBatchConfirm && (
+              <div className="p-4 rounded-3xl border bg-sky-500/10 border-sky-500/20 text-xs space-y-3 leading-relaxed">
+                <div className="flex items-start gap-2.5 font-bold text-sky-600">
+                  <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                  <span>Chỉ gom các hồ sơ bàn giao CÙNG MỘT ĐỢT để chuyển</span>
+                </div>
+                <p className={cn("font-medium", theme === 'dark' ? "text-slate-300" : "text-slate-600")}>
+                  Thời hạn xử lý (SLA) của bước kế tiếp được tính từ lúc bạn bấm chuyển. Nếu dồn nhiều đợt rồi chuyển một lần,
+                  SLA sẽ không phản ánh đúng thực tế. Hãy chuyển ngay sau mỗi đợt bàn giao.
+                </p>
+                <label className="flex items-start gap-2.5 cursor-pointer font-bold">
+                  <input
+                    type="checkbox"
+                    checked={confirmSameBatch}
+                    onChange={(e) => setConfirmSameBatch(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-indigo-600"
+                  />
+                  <span>Tôi xác nhận {selectedCount} hồ sơ này được bàn giao trong cùng một đợt thực tế.</span>
+                </label>
               </div>
             )}
 

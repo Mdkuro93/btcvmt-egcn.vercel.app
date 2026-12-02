@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { AlertTriangle, AlertCircle, X, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, AlertCircle, X, CheckCircle2, Download } from 'lucide-react';
 import { Application } from '../../types';
 import { cn } from '../../lib/utils';
 
@@ -36,6 +36,22 @@ const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
   const crossProjectWarnings = warnings.filter(w => w.includes('đã tồn tại tại dự án khác'));
   const otherWarnings = warnings.filter(w => !w.includes('File Excel có mã lô trùng') && !w.includes('đã tồn tại tại dự án khác'));
   
+  const downloadReport = () => {
+    const esc = (t: string) => `"${String(t).replace(/"/g, '""')}"`;
+    const lines = [
+      'Mức,Nội dung',
+      ...errors.map(e => `${esc('ĐỎ (chặn file)')},${esc(e)}`),
+      ...warnings.map(w => `${esc('VÀNG (cảnh báo)')},${esc(w)}`),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Bao_cao_kiem_tra_import_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const requiresJustification = otherWarnings.some(w => w.includes('Thiếu Ngày ký HĐCN') || w.includes('Thiếu Ngày bàn giao căn hộ'));
 
   return (
@@ -82,6 +98,27 @@ const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="p-3 rounded-2xl border bg-rose-500/10 border-rose-500/30">
+              <p className="text-[11px] font-black uppercase tracking-widest text-rose-600">🟥 Đỏ · Chặn file</p>
+              <p className="text-2xl font-black text-rose-600">{errors.length}</p>
+            </div>
+            <div className="p-3 rounded-2xl border bg-amber-500/10 border-amber-500/30">
+              <p className="text-[11px] font-black uppercase tracking-widest text-amber-600">🟨 Vàng · Cảnh báo</p>
+              <p className="text-2xl font-black text-amber-600">{warnings.length}</p>
+            </div>
+            <div className="p-3 rounded-2xl border bg-emerald-500/10 border-emerald-500/30">
+              <p className="text-[11px] font-black uppercase tracking-widest text-emerald-600">🟩 Xanh · Hợp lệ</p>
+              <p className="text-2xl font-black text-emerald-600">{toCreate.length + toUpdate.length}</p>
+            </div>
+          </div>
+
+          {errors.length > 0 && (
+            <div className="rounded-xl border border-rose-300 bg-rose-100 p-3 text-sm font-bold text-rose-800">
+              Có lỗi ĐỎ nên toàn bộ file bị chặn, chưa có dữ liệu nào được ghi lên hệ thống. Sửa các lỗi dưới đây trong file Excel rồi nạp lại.
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
              <div className={cn("p-4 rounded-2xl border", theme === 'light' ? "bg-slate-50 border-slate-100" : "bg-slate-800/50 border-slate-700/50")}>
                 <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Tạo mới</p>
@@ -96,7 +133,7 @@ const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
           {errors.length > 0 && (
             <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 shadow-sm">
               <p className="font-semibold text-rose-700 mb-2 flex items-center gap-2">
-                <AlertCircle size={16} /> Lỗi không thể Import ({errors.length}):
+                <AlertCircle size={16} /> 🟥 Lỗi ĐỎ, không thể Import ({errors.length}):
               </p>
               <ul className="list-disc pl-5 space-y-1">
                 {errors.map((e, i) => (
@@ -135,7 +172,7 @@ const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
           {otherWarnings.length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 shadow-sm">
               <p className="font-semibold text-amber-700 mb-2 flex items-center gap-2">
-                <AlertTriangle size={16} /> Các cảnh báo khác:
+                <AlertTriangle size={16} /> 🟨 Cảnh báo VÀNG (vẫn nạp được):
               </p>
               <ul className="list-disc pl-5 space-y-1 border-amber-300">
                 {otherWarnings.map((w, i) => (
@@ -167,6 +204,19 @@ const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
           "p-6 border-t flex justify-end gap-3",
           theme === 'light' ? "border-slate-100 bg-slate-50/50" : "border-slate-800 bg-slate-950/50"
         )}>
+          {(errors.length > 0 || warnings.length > 0) && (
+            <button
+              onClick={downloadReport}
+              className={cn(
+                "mr-auto px-4 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm flex items-center gap-2",
+                theme === 'light'
+                  ? "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+                  : "bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700"
+              )}
+            >
+              <Download size={16} /> Tải báo cáo lỗi
+            </button>
+          )}
           <button
             onClick={onClose}
             className={cn(

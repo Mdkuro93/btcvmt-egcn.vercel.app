@@ -117,6 +117,7 @@ export const mapFromSnakeCase = (item: Record<string, any>, oldApp?: any): Appli
     isHandedOver: bool(val('is_handed_over', 'isHandedOver')),
     handoverDate: str(val('handover_date', 'handoverDate')),
     taxNoticeProvisionDate: str(val('tax_notice_provision_date', 'taxNoticeProvisionDate')),
+    taxPaymentMethod: str(val('tax_payment_method', 'taxPaymentMethod')),
     gcnSignedDate: str(val('gcn_signed_date', 'gcnSignedDate')),
     
     // Ánh xạ chính xác cụm báo lỗi từ snake_case của DB về camelCase của App
@@ -232,6 +233,7 @@ export const mapToSnakeCase = (app: Application): Record<string, any> => {
     is_handed_over: app.isHandedOver,
     handover_date: app.handoverDate,
     tax_notice_provision_date: app.taxNoticeProvisionDate,
+    tax_payment_method: app.taxPaymentMethod,
     gcn_signed_date: app.gcnSignedDate,
     
     // Ánh xạ chính xác từ biến camelCase của App sang tên cột snake_case của DB khi lưu

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { isOverdue, getSLAStatus } from '../utils/statusEngine';
+import { isOverdue, getSLAStatus, computeUltimateStatus } from '../utils/statusEngine';
 import { Application } from '../types';
 import { getRecordDept } from '../utils/appUtils';
 
@@ -41,95 +41,8 @@ function diffDays(date: string) {
   return Math.floor((utcNow - utcTarget) / (1000 * 60 * 60 * 24));
 }
 
-// Helper to get raw stage name matching computeChartData in App.tsx
-// Declared at module level to prevent recreating function instances and optimize performance.
-export const getComputedStageName = (r: any): string => {
-  const today = new Date();
-  const submissionSLA = 7;
-
-  const checkNotEmpty = (val: any) => {
-    return val && val !== '---' && val !== 'None' && String(val).trim() !== '';
-  };
-
-  if (r.isSelfService) {
-    const hasHandover = checkNotEmpty(r.customerHandoverDate);
-    const hasGcn = checkNotEmpty(r.gcnReceivedDate);
-
-    if (r.status === 'Completed' || r.currentStep === 'Hoan_Tat' || hasHandover) {
-      return '9. HOÀN TẤT';
-    }
-    else if (hasGcn) {
-      return '8. CHỜ BÀN GIAO';
-    }
-    else {
-      return '1. ĐANG CHUẨN BỊ';
-    }
-  }
-
-  // Priority 1: Completed
-  if (r.status === 'Completed' || r.currentStep === 'Hoan_Tat') {
-    return '9. HOÀN TẤT';
-  }
-  // Priority 2: WaitingHandover
-  else if (r.status === 'WaitingHandover' || [
-    'S7_PTDA_Ban_Giao', 'S7_1_PTT_Tiep_Nhan', 
-    'S7_2_Ban_Giao_Khach', 'GD5_Cho_PTT_TiepNhan_BG', 
-    'GD6_Cho_BG_Khach'
-  ].includes(r.currentStep)) {
-    return '8. CHỜ BÀN GIAO';
-  }
-  // Priority 3: GCN_Issued
-  else if (r.status === 'GCN_Issued' || [
-    'S6_Nhan_So_GCN', 'GD5_Cho_Ky_In_GCN', 'GD5_Cho_GCN'
-  ].includes(r.currentStep)) {
-    return '7. ĐÃ CÓ GCN';
-  }
-  // Priority 4: TaxCompleted / TaxPaid
-  else if ((r.status === 'TaxPaid' || r.status === 'TaxCompleted' ||
-           r.currentStep === 'S5_1_PTDA_TiepNhan') && !r.isRejected) {
-    return '6. ĐÃ NỘP THUẾ';
-  }
-  // Priority 5: AWAITING_FINANCE (CHỜ HOÀN THÀNH NVTC)
-  else if ((r.taxNotificationDate || r.taxNotificationReceivedDate) && !r.isRejected) {
-    return '5. CHỜ HOÀN THÀNH NVTC';
-  }
-  else if ([
-    'S5_Tai_Chinh_Khach_Hang', 'GD4_Cho_Nop_NVTC', 
-    'GD4_Cho_KT_TiepNhan_LaySo'
-  ].includes(r.currentStep)) {
-    return '5. CHỜ HOÀN THÀNH NVTC';
-  }
-  // Priority 6: SUBMITTED / TAX_WARNING (phân loại theo SLA)
-  else if ((r.status === 'Submitted' || r.status === 'TaxPending' || r.submissionDate) && !r.isRejected) {
-    if (r.submissionDate && !r.taxNotificationDate && !r.taxNotificationReceivedDate) {
-      const daysDiff = (today.getTime() - new Date(r.submissionDate).getTime()) / (1000*60*60*24);
-      if (daysDiff > submissionSLA) {
-        return '4. CHỜ THÔNG BÁO THUẾ';
-      } else {
-        return '3. ĐÃ NỘP VPĐK';
-      }
-    } else if (r.taxNotificationDate || r.taxNotificationReceivedDate) {
-      return '5. CHỜ HOÀN THÀNH NVTC';
-    } else {
-      return '3. ĐÃ NỘP VPĐK';
-    }
-  }
-  // Priority 7: AWAITING_SUBMISSION (CHỜ NỘP VPĐK / CHỜ KT TIẾP NHẬN)
-  else if (
-    r.status === 'WaitingVPDK' ||
-    r.currentStep === 'GD2_Cho_Nop_VPDK' ||
-    r.currentStep === 'S2_KT_Ban_giao' ||
-    r.currentStep === 'S2_KT_Tiep_Nhan' ||
-    r.currentStep === 'GD1_Cho_KT_TiepNhan' ||
-    (r.accountingHandoverDate && !r.submissionDate && !r.isRejected)
-  ) {
-    return '2. CHỜ NỘP VPĐK';
-  }
-  // Default: PREPARING
-  else {
-    return '1. ĐANG CHUẨN BỊ';
-  }
-};
+// Giai đoạn của hồ sơ: dùng chung MỘT hàm với Dashboard (computeUltimateStatus) để số khi bấm vào cột = số trên cột.
+export const getComputedStageName = (r: any): string => computeUltimateStatus(r);
 
 export function useApplicationFilters(
   applications: Application[],
