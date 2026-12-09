@@ -3,9 +3,10 @@ import { useDataStore } from '../stores/useDataStore';
 import { getOverdueInfo, calculateDaysDiff, getRecordDept } from '../utils/appUtils';
 import { diffDays } from '../utils/dateUtils';
 import { Application, KPI, Project, Dept, UnitStatus } from '../types';
-import { STEP_CONFIG as INITIAL_STEP_CONFIG } from '../constants';
+import { STEP_CONFIG as INITIAL_STEP_CONFIG, KT_RECEIVE_STEPS, KT_CONFIRM_WAIT_DAYS } from '../constants';
 import { RotateCcw, Clock, AlertTriangle, AlertCircle, History as HistoryIcon } from 'lucide-react';
-import { getFinalStatus, isOverdue, computeUltimateStatus } from '../utils/statusEngine';
+import { getFinalStatus, isOverdue, computeUltimateStatus, isPendingKtConfirm } from '../utils/statusEngine';
+import { calculateWorkingDays } from '../utils/dateUtils';
 
 export function useDashboardStats(
   selectedProjectId: string | null,
@@ -217,23 +218,16 @@ export function useDashboardStats(
     const overdueCount = apps.filter(a => getOverdueInfo(a, stepConfig, slaConfig).isOverdue).length;
     const errorCount = apps.filter(a => a.status === 'Error' || a.isRejected || (a.issueType && a.issueType !== 'None')).length;
     
-    // Check 2-day KT receipt warning
-    const ktPendingReceipt = apps.filter(a => a.currentStep === 'S2_KT_Tiep_Nhan' && a.accountingHandoverDate).filter(a => {
-        const handoverDate = new Date(a.accountingHandoverDate!);
-        const now = new Date();
-        let daysDiff = 0;
-        let d = new Date(handoverDate);
-        while (d < now) {
-            d.setDate(d.getDate() + 1);
-            if (d.getDay() !== 0) daysDiff++;
-        }
-        return daysDiff >= 2;
-    }).length;
+    // Hồ sơ chờ KT xác nhận nhận hồ sơ quá hạn (mốc chờ 2 ngày làm việc, tính từ lúc PTT bàn giao)
+    const ktPendingReceipt = apps.filter(a =>
+      KT_RECEIVE_STEPS.includes(a.currentStep) && !a.ktReceivedAt && !a.isRejected &&
+      getOverdueInfo(a, stepConfig, slaConfig).confirmOverdue
+    ).length;
 
     if (ktPendingReceipt > 0) {
         adminWarnings.push({
-            title: `${ktPendingReceipt} Hồ sơ chờ KT tiếp nhận > 2 ngày`,
-            desc: "Vượt quá thời gian quy định tiếp nhận hồ sơ tại giai đoạn chuẩn bị.",
+            title: `${ktPendingReceipt} Hồ sơ chờ KT xác nhận > 2 ngày làm việc`,
+            desc: "Kế toán chưa xác nhận đã nhận hồ sơ PTT bàn giao (chưa tính SLA B2).",
             icon: Clock,
             color: 'rose'
         });
@@ -399,8 +393,14 @@ export function useDashboardStats(
 
     const hasQT2 = appsList.some(a => a.workflowType === 'Quy_trinh_2' || (a as any).workflow_type === 'Quy_trinh_2');
 
+    const stage1 = groups['1. ĐANG CHUẨN BỊ'] || [];
+    const stage1B = stage1.filter(a => isPendingKtConfirm(a));
+    const stage1A = stage1.filter(a => !isPendingKtConfirm(a));
+
     const result = [
-      createStageItem('1. ĐANG CHUẨN BỊ', groups['1. ĐANG CHUẨN BỊ'] || [], '#94a3b8', 'Processing'),
+      createStageItem('1. ĐANG CHUẨN BỊ', stage1, '#94a3b8', 'Processing'),
+      createStageItem('   ↳ 1A. PTT ĐANG CHUẨN BỊ', stage1A, '#b6c2d1', 'Processing', true),
+      createStageItem('   ↳ 1B. ĐÃ CHUYỂN KT, CHỜ XÁC NHẬN', stage1B, '#7dd3fc', 'Processing', true),
       createStageItem('2. CHỜ NỘP VPĐK', waitVPDK, '#D9962B', 'WaitingVPDK')
     ];
 
@@ -464,6 +464,26 @@ export function useDashboardStats(
   }, [chartData, dashboardApps]);
 
   const overallPieTotal = useMemo(() => dashboardApps.length, [dashboardApps]);
+  // Bảng theo dõi lô đã chuyển KT nhưng KT chưa xác nhận (gom theo dự án + ngày chuyển)
+  const pendingKtBatches = useMemo(() => {
+    const map = new Map<string, { key: string; project: string; date: string; ids: any[]; oldestDays: number }>();
+    (dashboardApps || []).forEach((a: any) => {
+      if (!isPendingKtConfirm(a)) return;
+      const entry = a.stepEntryDate || a.step_entry_date;
+      const date = entry ? String(entry).slice(0, 10) : '';
+      const project = a.projectName || a.project_name || '(Không rõ dự án)';
+      const key = `${project}|${date}`;
+      const waited = entry ? Math.max(0, calculateWorkingDays(entry, new Date())) : 0;
+      const cur = map.get(key) || { key, project, date, ids: [], oldestDays: 0 };
+      cur.ids.push(a.id);
+      cur.oldestDays = Math.max(cur.oldestDays, waited);
+      map.set(key, cur);
+    });
+    return Array.from(map.values())
+      .map(b => ({ ...b, count: b.ids.length, overdue: b.oldestDays > KT_CONFIRM_WAIT_DAYS }))
+      .sort((x, y) => y.oldestDays - x.oldestDays);
+  }, [dashboardApps]);
+
   const loanRatioTotal = useMemo(() => roleKpis.loanRatioStats.reduce((acc: number, curr: any) => acc + curr.value, 0), [roleKpis.loanRatioStats]);
 
   
@@ -474,6 +494,7 @@ export function useDashboardStats(
     stats,
     chartData,
     progressChartData,
+    pendingKtBatches,
     loanPieData,
     overallPieData,
     overallPieTotal,

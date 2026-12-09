@@ -111,6 +111,7 @@ export interface DashboardStatsProps {
   stats?: unknown;
   chartData: ChartDataItem[];
   progressChartData: ProgressChartDataItem[];
+  pendingKtBatches?: { key: string; project: string; date: string; count: number; oldestDays: number; overdue: boolean }[];
   loanPieData: LoanPieDataItem[];
   overallPieData: OverallPieDataItem[];
   overallPieTotal: number;
@@ -184,6 +185,7 @@ export const DashboardTab = React.memo(({
     stats,
     chartData,
     progressChartData,
+    pendingKtBatches = [],
     loanPieData,
     overallPieData,
     overallPieTotal,
@@ -657,6 +659,33 @@ export const DashboardTab = React.memo(({
                     </div>
 
                   <div className="lg:col-span-1 space-y-8">
+                    {pendingKtBatches.length > 0 && (
+                      <div className={cn("rounded-2xl border p-4", theme === 'light' ? "bg-white border-slate-200" : "bg-slate-900/60 border-white/10")}>
+                        <div className="text-[11px] font-black uppercase tracking-wider mb-1">Chờ KT xác nhận theo lô</div>
+                        <div className="text-[10px] opacity-70 mb-3">Hồ sơ PTT đã chuyển KT nhưng KT chưa xác nhận nhận. Mốc chờ tối đa 2 ngày làm việc.</div>
+                        <div className="space-y-2">
+                          {pendingKtBatches.slice(0, 8).map((b) => (
+                            <button
+                              key={b.key}
+                              onClick={() => {
+                                setActiveTab('applications');
+                                setFilterStatus('ALL');
+                                setDashboardFilter('↳ 1B. ĐÃ CHUYỂN KT, CHỜ XÁC NHẬN');
+                                setSearch(b.project === '(Không rõ dự án)' ? '' : b.project);
+                              }}
+                              className={cn("w-full text-left rounded-xl border px-3 py-2 flex items-center justify-between gap-3",
+                                b.overdue ? "border-rose-300 bg-rose-50 text-rose-800" : "border-sky-200 bg-sky-50 text-sky-800")}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold truncate">{b.project}</div>
+                                <div className="text-[10px] opacity-80">Chuyển ngày {b.date ? b.date.split('-').reverse().join('/') : '—'} · chờ {b.oldestDays} ngày làm việc{b.overdue ? ' · QUÁ HẠN' : ''}</div>
+                              </div>
+                              <div className="text-sm font-black shrink-0">{b.count}</div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <DashboardAlerts 
                       theme={theme}
                       stats={{

@@ -375,7 +375,7 @@ export default function App() {
     isInitialLoading, setIsInitialLoading,
     isAuthLoading, setIsAuthLoading,
     fetchInitialData, reportIssue,
-    resolveIssue, resolveError, bulkResolveIssues, proposeException, approveException,
+    resolveIssue, resolveError, bulkResolveIssues, confirmKtReceipt, proposeException, approveException,
     stepTransition, rejectApp, bulkRejectApps,
     executeBulkStepTransition: executeBulkStepTransitionAction,
     createApp, updateApp, deleteApp, quickSave,
@@ -3826,6 +3826,13 @@ export default function App() {
     );
   };
 
+  const handleConfirmKtReceipt = async (ids: (string | number)[]) => {
+    setIsSavingApp(true);
+    const result = await confirmKtReceipt(new Set(ids));
+    showToast(result.message, result.success ? 'success' : 'error');
+    setIsSavingApp(false);
+  };
+
   const handleBulkResolveIssues = async () => {
     setIsSavingApp(true);
     const result = await bulkResolveIssues(new Set(selectedAppIds));
@@ -4410,6 +4417,8 @@ export default function App() {
         nextApp.currentStep = inferredStep;
         nextApp.status      = inferred.status;
         nextApp.stepEntryDate = nowIso;
+        nextApp.ktReceivedAt = null;
+        nextApp.ktReceivedBy = null;
       }
     };
 
@@ -4486,6 +4495,8 @@ export default function App() {
         nextApp.history = [historyItem, ...(editApp.history || [])];
         if (value !== editApp.currentStep) {
           nextApp.stepEntryDate = nowIso;
+          nextApp.ktReceivedAt = null;
+          nextApp.ktReceivedBy = null;
         }
       } else if (DATE_FIELDS.includes(field as string)) {
         const label = DATE_LABELS[field as string];
@@ -5371,6 +5382,7 @@ useEffect(() => {
                 handleBulkPrint={handleBulkPrint}
                 handleBulkDelete={handleBulkDelete}
                 handleBulkResolveIssues={handleBulkResolveIssues}
+                handleConfirmKtReceipt={handleConfirmKtReceipt}
                 handleToggleChecklist={handleToggleChecklist}
                 setIsHandoverTicketOpen={setIsHandoverTicketOpen}
                 setIsBulkDocumentModalOpen={setIsBulkDocumentModalOpen}
@@ -5595,6 +5607,7 @@ useEffect(() => {
       </main>
 
       <ApplicationDetailModal
+        onConfirmKtReceipt={handleConfirmKtReceipt}
         selectedApp={selectedApp}
         editApp={editApp}
         setSelectedApp={setSelectedApp}

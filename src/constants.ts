@@ -163,6 +163,14 @@ export const getNextStep = (currentStep: StepName, workflowType: WorkflowType): 
   return steps[currentIndex + 1];
 };
 
+// Bước KT tiếp nhận: hồ sơ chờ KT xác nhận (kt_received_at) trước khi tính SLA của KT.
+export const KT_RECEIVE_STEPS = ['S2_KT_Tiep_Nhan', 'GD1_Cho_KT_TiepNhan'];
+// Số ngày làm việc tối đa chờ KT xác nhận nhận hồ sơ (gồm thời gian chuyển phát).
+export const KT_CONFIRM_WAIT_DAYS = 2;
+// Các bước bàn giao cho khách (PTT thường không thao tác trên hệ thống, sổ đã sang tên khách): KHÔNG đánh giá SLA.
+// Muốn tính SLA lại cho bước nào, chỉ cần xóa bước đó khỏi danh sách này.
+export const SLA_EXEMPT_STEPS = ['S7_1_PTT_Tiep_Nhan', 'S7_2_Ban_Giao_Khach', 'GD5_Cho_PTT_TiepNhan_BG', 'GD6_Cho_BG_Khach'];
+
 export const STEP_CONFIG: Record<string, { label: string, description: string, dept: Dept, status: UnitStatus, slaDays?: number, active: boolean }> = {
   S1_ChuanBi: { label: 'B1: Chuẩn bị hồ sơ (PTT)', description: 'Bộ phận Thủ tục tiếp nhận, kiểm tra hồ sơ đầu vào', dept: 'PTT', status: 'Processing', slaDays: 25, active: true },
   S2_KT_Tiep_Nhan: { label: 'B2: KT tiếp nhận (Kế toán)', description: 'Bộ phận Kế toán tiếp nhận, kiểm tra tính pháp lý', dept: 'KT', status: 'WaitingVPDK', slaDays: 3, active: true },

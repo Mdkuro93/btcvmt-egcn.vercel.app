@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { isOverdue, getSLAStatus, computeUltimateStatus } from '../utils/statusEngine';
+import { isOverdue, getSLAStatus, computeUltimateStatus, isPendingKtConfirm } from '../utils/statusEngine';
 import { Application } from '../types';
 import { getRecordDept } from '../utils/appUtils';
 
@@ -168,9 +168,11 @@ export function useApplicationFilters(
         switch (activeDashboardFilter) {
           // ===== DASHBOARD TIMELINE STAGES FILTER =====
           case '1. ĐANG CHUẨN BỊ':
+          case '↳ 1A. PTT ĐANG CHUẨN BỊ':
+          case '↳ 1B. ĐÃ CHUYỂN KT, CHỜ XÁC NHẬN':
           case '2. CHỜ NỘP VPĐK':
-          case '   ↳ 2A. HỒ SƠ TẠI KẾ TOÁN':
-          case '   ↳ 2B. HỒ SƠ TẠI PTDA':
+          case '↳ 2A. HỒ SƠ TẠI KẾ TOÁN':
+          case '↳ 2B. HỒ SƠ TẠI PTDA':
           case '3. ĐÃ NỘP VPĐK':
           case '4. CHỜ THÔNG BÁO THUẾ':
           case '5. CHỜ HOÀN THÀNH NVTC':
@@ -178,11 +180,15 @@ export function useApplicationFilters(
           case '7. ĐÃ CÓ GCN':
           case '8. CHỜ BÀN GIAO':
           case '9. HOÀN TẤT':
-            if (activeDashboardFilter === '   ↳ 2A. HỒ SƠ TẠI KẾ TOÁN') {
+            if (activeDashboardFilter === '↳ 1A. PTT ĐANG CHUẨN BỊ') {
+              if (computedStage !== '1. ĐANG CHUẨN BỊ' || isPendingKtConfirm(a)) return false;
+            } else if (activeDashboardFilter === '↳ 1B. ĐÃ CHUYỂN KT, CHỜ XÁC NHẬN') {
+              if (!isPendingKtConfirm(a)) return false;
+            } else if (activeDashboardFilter === '↳ 2A. HỒ SƠ TẠI KẾ TOÁN') {
               if (computedStage !== '2. CHỜ NỘP VPĐK' || getRecordDept(a, stepConfig) !== 'KT') {
                 return false;
               }
-            } else if (activeDashboardFilter === '   ↳ 2B. HỒ SƠ TẠI PTDA') {
+            } else if (activeDashboardFilter === '↳ 2B. HỒ SƠ TẠI PTDA') {
               if (computedStage !== '2. CHỜ NỘP VPĐK' || getRecordDept(a, stepConfig) !== 'PTDA') {
                 return false;
               }

@@ -132,6 +132,12 @@ export const mapFromSnakeCase = (item: Record<string, any>, oldApp?: any): Appli
     stepEntryDate: val('step_entry_date', 'stepEntryDate') !== undefined
       ? (str(val('step_entry_date', 'stepEntryDate')) || undefined)
       : oldApp?.stepEntryDate,
+    ktReceivedAt: val('kt_received_at', 'ktReceivedAt') !== undefined
+      ? (str(val('kt_received_at', 'ktReceivedAt')) || null)
+      : oldApp?.ktReceivedAt,
+    ktReceivedBy: val('kt_received_by', 'ktReceivedBy') !== undefined
+      ? (str(val('kt_received_by', 'ktReceivedBy')) || null)
+      : oldApp?.ktReceivedBy,
     rejectionCount: num(val('rejection_count', 'rejectionCount')) ?? 0,
     isRejected: bool(val('is_rejected', 'isRejected')),
     rejectedFromStepId: val('rejected_from_step_id', 'rejectedFromStepId') !== undefined
@@ -261,6 +267,12 @@ export const mapToSnakeCase = (app: Application): Record<string, any> => {
 
   if (app.stepEntryDate !== undefined) {
     data.step_entry_date = app.stepEntryDate || null;
+  }
+  if (app.ktReceivedAt !== undefined) {
+    data.kt_received_at = app.ktReceivedAt || null;
+  }
+  if (app.ktReceivedBy !== undefined) {
+    data.kt_received_by = app.ktReceivedBy || null;
   }
   if (app.rejectedFromStepId !== undefined) {
     data.rejected_from_step_id = app.rejectedFromStepId || null;

@@ -5,7 +5,7 @@ import { formatDate } from '../utils/dateUtils';
 import { mapFromSnakeCase } from '../utils/mappers';
 import { getActiveRecordSelect, isMissingSlaSchemaColumnError, markSlaColumnsUnavailable } from '../stores/useDataStore';
 import { calculateDaysDiff, calculateDaysBetweenDates, getPhaseIndex, getTaxStatus, getOverdueInfo, inferStepFromDates, determineStatusFromStep, validateSkippedSteps, validateDateSequence, generateUUID } from '../utils/appUtils';
-import { STEP_CONFIG as INITIAL_STEP_CONFIG, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS } from '../constants';
+import { STEP_CONFIG as INITIAL_STEP_CONFIG, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS, KT_RECEIVE_STEPS } from '../constants';
 import { IMPORT_FIELD_LABELS, IMPORT_TRACKED_FIELDS, IMPORT_MILESTONE_FIELDS, getImportAllowedFields } from '../utils/importRules';
 
 export function useExcelImport({
@@ -713,7 +713,7 @@ export function useExcelImport({
                   updatedApp.currentStep = waitingStep;
                   updatedApp.status = 'WaitingHandover';
                   if (!existingApp.stepEntryDate && !(existingApp.rejectionCount && existingApp.rejectionCount > 0) && !existingApp.isRejected) {
-                    updatedApp.stepEntryDate = gReceivedDate;
+                    updatedApp.stepEntryDate = new Date().toISOString(); // mốc SLA = ngày nạp vào hệ thống, không dùng ngày nghiệp vụ trong quá khứ
                   }
                   updatedApp.issueNotes = (updatedApp.issueNotes ? updatedApp.issueNotes + '\n' : '') + 'Cảnh báo: Lệch tiến độ thực tế (Có ngày nhận GCN nhưng chưa tới bước bàn giao)';
                   changes.push(`>> Tự động chuyển sang Chờ bàn giao do có ngày nhận GCN (bước gốc: ${existingApp.currentStep})`);
@@ -877,7 +877,9 @@ export function useExcelImport({
                           (hasPassedAccountingStep && !canOverrideMilestones);
 
                         if (!shouldProtectStepEntryDate) {
-                          updatedApp.stepEntryDate = stepDate;
+                          // Mốc SLA = thời điểm nạp vào hệ thống; ngày nghiệp vụ (stepDate) chỉ lưu trong lịch sử.
+                          updatedApp.stepEntryDate = new Date().toISOString();
+                          if (KT_RECEIVE_STEPS.includes(updatedApp.currentStep)) { updatedApp.ktReceivedAt = null; updatedApp.ktReceivedBy = null; }
                         }
 
                         let prevHistory = [...(updatedApp.history || [])];
@@ -1109,7 +1111,8 @@ export function useExcelImport({
                                 newApp.gcnReceivedDate || 
                                 new Date().toISOString();
 
-               newApp.stepEntryDate = stepDate;
+               // Mốc SLA = thời điểm nạp vào hệ thống; ngày nghiệp vụ (stepDate) chỉ lưu trong lịch sử.
+               newApp.stepEntryDate = new Date().toISOString();
 
                if (newApp.history && newApp.history.length > 0) {
                  newApp.history[0] = {

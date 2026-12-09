@@ -1,4 +1,4 @@
-import { STEP_CONFIG } from '../constants';
+import { STEP_CONFIG, KT_RECEIVE_STEPS, KT_CONFIRM_WAIT_DAYS, SLA_EXEMPT_STEPS } from '../constants';
 import { calculateWorkingDays, SLA_CONFIG } from './dateUtils';
 
 const DEFAULT_STEP_CONFIG = STEP_CONFIG;
@@ -40,7 +40,9 @@ export interface SLAResult {
   currentTurnDays?: number;
   cumulativeStepDays?: number;
   slaAnchorDate?: string;
-  slaAnchorSource?: 'STEP_ENTRY_DATE' | 'HISTORY' | 'MILESTONE' | 'PAUSED' | 'COMPLETED';
+  slaAnchorSource?: 'STEP_ENTRY_DATE' | 'HISTORY' | 'MILESTONE' | 'PAUSED' | 'COMPLETED' | 'PENDING_KT_CONFIRM' | 'KT_RECEIVED_AT';
+  pendingKtConfirm?: boolean; // Hồ sơ ở B2 nhưng KT chưa xác nhận đã nhận
+  confirmOverdue?: boolean; // Chờ KT xác nhận quá hạn
 }
 
 const isDateValid = (d: any) => d && d !== '---' && d !== 'None' && String(d).trim() !== '';
@@ -190,6 +192,11 @@ export function calculateSLA(app: any, stepConfig?: any, slaConfig?: any): SLARe
 
     const config = finalStepConfig[currentStep];
     const { isPaused, pauseDays } = getPauseMetadata(app, now);
+
+    // Bước bàn giao cho khách: không đánh giá SLA.
+    if (SLA_EXEMPT_STEPS.includes(currentStep)) {
+      return { isOverdue: false, daysLate: 0, daysLeft: 0, urgency: 'normal' as const, label: 'Không tính SLA', isPaused: false, pauseDays, currentTurnDays: 0, cumulativeStepDays: 0 };
+    }
 
     if (
       !config ||
@@ -358,9 +365,35 @@ export function calculateSLA(app: any, stepConfig?: any, slaConfig?: any): SLARe
       };
     }
 
+    // KT TIẾP NHẬN (B2): chưa xác nhận → chỉ đếm thời gian chờ xác nhận, KHÔNG tính trễ SLA B2.
+    // Đã xác nhận → SLA B2 tính từ thời điểm KT xác nhận (kt_received_at).
+    const isKtReceiveStep = KT_RECEIVE_STEPS.includes(currentStep);
+    const ktReceivedAt = app.ktReceivedAt || app.kt_received_at;
+    const ktConfirmed = isKtReceiveStep && isDateValid(ktReceivedAt);
+    if (isKtReceiveStep && !ktConfirmed) {
+      const waited = hasStepEntry ? Math.max(0, calculateWorkingDays(stepEntryDate, now)) : 0;
+      const confirmOverdue = waited > KT_CONFIRM_WAIT_DAYS;
+      return {
+        isOverdue: false,
+        daysLate: 0,
+        daysLeft: Math.max(0, KT_CONFIRM_WAIT_DAYS - waited),
+        urgency: confirmOverdue ? 'urgent' as const : 'normal' as const,
+        label: confirmOverdue ? 'Chờ KT xác nhận quá hạn' : 'Chờ KT xác nhận',
+        isPaused: false,
+        pauseDays,
+        currentTurnDays: waited,
+        cumulativeStepDays,
+        slaAnchorDate: toYmd(stepEntryDate),
+        slaAnchorSource: 'PENDING_KT_CONFIRM',
+        pendingKtConfirm: true,
+        confirmOverdue,
+      };
+    }
+
     // PHƯƠNG ÁN C — TẦNG 2: ƯU TIÊN MỐC stepEntryDate NẾU ĐÃ ĐƯỢC GHI NHẬN
     // (Hồ sơ từng trả về / khắc phục / chuyển bước mới theo Phương án C)
-    if (hasStepEntry) {
+    if (hasStepEntry || ktConfirmed) {
+      const slaEntry = ktConfirmed ? ktReceivedAt : stepEntryDate;
       const propType = app.propertyType || app.property_type;
       const loaiCH = app.productType || app.loaiCanHo || app.product_type;
       const isCanHo = propType === 'Can_Ho' || loaiCH === 'Căn hộ' || loaiCH === 'Can_Ho';
@@ -370,7 +403,7 @@ export function calculateSLA(app: any, stepConfig?: any, slaConfig?: any): SLARe
         activeSla = sla || 3;
       }
 
-      const elapsedDays = Math.max(0, calculateWorkingDays(stepEntryDate, now));
+      const elapsedDays = Math.max(0, calculateWorkingDays(slaEntry, now));
       const daysLeft = Math.max(0, parseFloat((activeSla - elapsedDays).toFixed(1)));
       const urgency: 'overdue' | 'urgent' | 'warning' | 'normal' =
         elapsedDays > activeSla ? 'overdue' : daysLeft <= 1 ? 'urgent' : daysLeft <= 3 ? 'warning' : 'normal';
@@ -387,8 +420,8 @@ export function calculateSLA(app: any, stepConfig?: any, slaConfig?: any): SLARe
           pauseDays,
           currentTurnDays: elapsedDays,
           cumulativeStepDays,
-          slaAnchorDate: toYmd(stepEntryDate),
-          slaAnchorSource: 'STEP_ENTRY_DATE',
+          slaAnchorDate: toYmd(slaEntry),
+          slaAnchorSource: ktConfirmed ? 'KT_RECEIVED_AT' : 'STEP_ENTRY_DATE',
         };
       }
 
@@ -401,8 +434,8 @@ export function calculateSLA(app: any, stepConfig?: any, slaConfig?: any): SLARe
         pauseDays,
         currentTurnDays: elapsedDays,
         cumulativeStepDays,
-        slaAnchorDate: toYmd(stepEntryDate),
-        slaAnchorSource: 'STEP_ENTRY_DATE',
+        slaAnchorDate: toYmd(slaEntry),
+        slaAnchorSource: ktConfirmed ? 'KT_RECEIVED_AT' : 'STEP_ENTRY_DATE',
       };
     }
 
@@ -794,11 +827,21 @@ const STEP_TO_STAGE: Record<string, string> = {
   Hoan_Tat: '9. HOÀN TẤT',
 };
 
+// Hồ sơ đã chuyển sang B2 nhưng Kế toán chưa xác nhận đã nhận.
+export const isPendingKtConfirm = (app: any): boolean => {
+  const step = app?.currentStep || app?.current_step || '';
+  if (!KT_RECEIVE_STEPS.includes(step)) return false;
+  if (app?.isRejected || app?.is_rejected) return false;
+  return !(app?.ktReceivedAt || app?.kt_received_at);
+};
+
 export const computeUltimateStatus = (app: any): string => {
   const isV = (val: any) => val && val !== '---' && val !== 'None' && String(val).trim() !== '';
 
   const stepNow = app.currentStep || app.current_step || '';
   if (app.status === 'Completed' || stepNow === 'Hoan_Tat') return '9. HOÀN TẤT';
+  // Đã chuyển KT nhưng KT chưa xác nhận nhận: vẫn tính ở giai đoạn 1 (mục 1B), chưa vào giai đoạn 2.
+  if (isPendingKtConfirm(app)) return '1. ĐANG CHUẨN BỊ';
   if (stepNow === 'S3_Nop_VPDK' || stepNow === 'GD3_Nop_VPDK') {
     const rejected = app.isRejected || app.is_rejected;
     const noti = app.taxNotificationDate || app.tax_notification_date || app.taxNotificationReceivedDate || app.tax_notification_received_date;

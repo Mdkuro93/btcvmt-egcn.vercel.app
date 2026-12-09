@@ -7,7 +7,7 @@ import { formatDate } from '../../utils/dateUtils';
 import { isMissingCoreInfo } from '../../utils/flagUtils';
 import { getRecordDept, canDeptActOnRecord } from '../../utils/appUtils';
 import { WorkflowEngine } from '../../utils/workflowEngine';
-import { getNextStep, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS } from '../../constants';
+import { getNextStep, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS, KT_RECEIVE_STEPS } from '../../constants';
 import { calculateSLA } from '../../utils/statusEngine';
 import { useDataStore } from '../../stores/useDataStore';
 import { 
@@ -46,6 +46,7 @@ export const ApplicationsTab = ({
   handleBulkPrint,
   handleBulkDelete,
   handleBulkResolveIssues,
+  handleConfirmKtReceipt,
   handleToggleChecklist,
   setIsHandoverTicketOpen,
   setIsBulkDocumentModalOpen,
@@ -626,6 +627,28 @@ export const ApplicationsTab = ({
                             </button>
                           )}
 
+                          {['KT', 'MANAGER_KT', 'ADMIN', 'MANAGER', 'MANAGER_ALL', 'DIRECTOR'].includes(userRole) && selectedAppIds.some(id => {
+                            const a = applications.find(x => String(x.id) === String(id));
+                            return !!a && KT_RECEIVE_STEPS.includes(a.currentStep) && !a.ktReceivedAt && !a.isRejected;
+                          }) && (
+                            <button
+                              onClick={() => handleConfirmKtReceipt(Array.from(selectedAppIds).filter(id => {
+                                const a = applications.find(x => String(x.id) === String(id));
+                                return !!a && KT_RECEIVE_STEPS.includes(a.currentStep) && !a.ktReceivedAt && !a.isRejected;
+                              }))}
+                              disabled={isSavingApp}
+                              className={cn(
+                                "px-3 h-10 rounded-full transition-all flex items-center gap-1.5 border text-xs font-bold",
+                                theme === 'light'
+                                  ? "bg-sky-50 hover:bg-sky-100 text-sky-700 border-sky-200"
+                                  : "bg-sky-500/10 hover:bg-sky-500 text-sky-400 hover:text-white border-sky-500/20"
+                              )}
+                              title="Kế toán xác nhận đã nhận hồ sơ đủ điều kiện"
+                            >
+                              <CheckCircle size={14} /> KT xác nhận đã nhận
+                            </button>
+                          )}
+
                           {selectedAppIds.some(id => {
                             const a = applications.find(x => String(x.id) === String(id));
                             return a?.isRejected || a?.status === 'Error' || 
@@ -904,6 +927,9 @@ export const ApplicationsTab = ({
                                       </button>
                                       <span className={cn("text-[13px] font-medium", theme === 'light' ? "text-slate-900" : "text-white")}>{app.unitCode}</span>
                                       <WorkflowBadge workflowType={app.workflowType} />
+                                      {KT_RECEIVE_STEPS.includes(app.currentStep) && !app.ktReceivedAt && !app.isRejected && (
+                                        <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase border bg-sky-500/15 text-sky-700 border-sky-500/30" title="Kế toán chưa xác nhận đã nhận hồ sơ — SLA B2 chưa tính">Chờ KT xác nhận</span>
+                                      )}
                                       {app.isRejected && app.currentStep === 'S1_ChuanBi' && (
                                         <span className="animate-pulse flex items-center gap-1 text-[9px] bg-rose-500 text-white px-1 py-0.5 rounded-full font-medium uppercase tracking-tight">
                                           <RotateCcw size={8} /> Trả về

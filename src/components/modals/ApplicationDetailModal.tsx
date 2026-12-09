@@ -56,6 +56,7 @@ import {
 } from "../../constants";
 import { getOverdueInfo, getPhaseIndex } from "../../utils/appUtils";
 import { isMissingCoreInfo } from "../../utils/flagUtils";
+import { KT_RECEIVE_STEPS } from "../../constants";
 
 const formatLogTime = (timeStr: string) => {
   if (!timeStr) return "---";
@@ -149,6 +150,7 @@ export interface ApplicationDetailModalProps {
   setReportIssueSeverity: React.Dispatch<React.SetStateAction<IssueSeverity>> | ((severity: IssueSeverity) => void);
   reportIssueNote: string;
   setReportIssueNote: (note: string) => void;
+  onConfirmKtReceipt?: (ids: (string | number)[]) => void;
   isFieldEditable: (field: string, app?: Application) => boolean;
   isFieldVisible: (field: string, app?: Application) => boolean;
   toggleSection: (section: string) => void;
@@ -203,6 +205,7 @@ export const ApplicationDetailModal = ({
   reportIssueNote,
   setReportIssueNote,
   isFieldEditable,
+  onConfirmKtReceipt,
   isFieldVisible,
   toggleSection,
   setPrintHandoverApps,
@@ -399,6 +402,19 @@ export const ApplicationDetailModal = ({
                       {(editApp || selectedApp).unitCode}
                     </span>
                     <WorkflowBadge workflowType={(editApp || selectedApp).workflowType} />
+                    {KT_RECEIVE_STEPS.includes((editApp || selectedApp).currentStep) && !(editApp || selectedApp).ktReceivedAt && !(editApp || selectedApp).isRejected && (
+                      <>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-700 border border-sky-500/30">Chờ KT xác nhận</span>
+                        {['KT', 'MANAGER_KT', 'ADMIN', 'MANAGER', 'MANAGER_ALL', 'DIRECTOR'].includes(userRole) && onConfirmKtReceipt && (
+                          <button
+                            onClick={() => onConfirmKtReceipt([(editApp || selectedApp).id])}
+                            className="px-3 py-1 rounded-full text-[11px] font-bold bg-sky-600 text-white hover:bg-sky-700"
+                          >
+                            KT xác nhận đã nhận hồ sơ
+                          </button>
+                        )}
+                      </>
+                    )}
                     <StatusBadge
                       status={(editApp || selectedApp).status}
                       app={editApp || selectedApp}

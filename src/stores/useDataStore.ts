@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { Application, Project, UserProfile, AppNotification, Dept, ApplicationStepHistory, AuditTrailEntry, IssueType, IssueSeverity, StepName } from '../types';
 import { mapFromSnakeCase, safeParse, mapToSnakeCase, mapNotificationToSnakeCase, mapUserToSnakeCase, mapUserFromSnakeCase } from '../utils/mappers';
-import { STEP_CONFIG as INITIAL_STEP_CONFIG, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS } from '../constants';
+import { STEP_CONFIG as INITIAL_STEP_CONFIG, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS, KT_RECEIVE_STEPS } from '../constants';
 import { useAuthStore } from './useAuthStore';
 import { useModalStore } from './useModalStore';
 import { WorkflowEngine } from '../utils/workflowEngine';
@@ -62,7 +62,7 @@ export const updateAppIssue = (
 
 const RECORD_BASE_LIGHT_SELECT = 'id, unit_code, project_name, customer_name, contract_signer_type, phone_number, property_type, loan_status, is_self_service, current_step, status, received_date, contract_signing_date, submission_date, tax_notification_date, tax_receipt_date, gcn_signed_date, gcn_received_date, customer_handover_date, accounting_handover_date, ptda_handover_date, bank_commitment_deadline, submission_location, vpdk_code, issue_type, issue_severity, issue_notes, issue_status, issue_created_at, issue_resolved_at, is_rejected, workflow_type, created_at, assigned_to, tax_payment_status, scanned_files, rejection_count, rejection_reason, commitment_date, assigned_to_id, assigned_to_name, tax_vpdk_submission_date, gcn_number, kt_handover_to_ptda_date, tax_notification_received_date, tax_notice_provision_date, handover_apartment_date, is_priority, priority_reason';
 
-export const RECORD_LIGHT_SELECT = `${RECORD_BASE_LIGHT_SELECT}, step_entry_date, rejected_from_step_id`;
+export const RECORD_LIGHT_SELECT = `${RECORD_BASE_LIGHT_SELECT}, step_entry_date, rejected_from_step_id, kt_received_at, kt_received_by`;
 export const RECORD_LIGHT_SELECT_FALLBACK = RECORD_BASE_LIGHT_SELECT;
 
 let slaAnchorColumnsAvailable = true;
@@ -78,7 +78,7 @@ export const isMissingSlaSchemaColumnError = (err: any): boolean => {
   if (!err) return false;
   const code = String(err.code || '');
   const msg = `${err.message || ''} ${err.details || ''} ${err.hint || ''}`.toLowerCase();
-  const mentionsNewCol = msg.includes('step_entry_date') || msg.includes('rejected_from_step_id');
+  const mentionsNewCol = msg.includes('step_entry_date') || msg.includes('rejected_from_step_id') || msg.includes('kt_received');
   return mentionsNewCol && (code === '42703' || code === 'PGRST204' || msg.includes('does not exist') || msg.includes('could not find'));
 };
 
@@ -119,6 +119,8 @@ export const sanitizeRecordPayload = (snakeObj: Record<string, any>): Record<str
   const clone = { ...snakeObj };
   delete clone.step_entry_date;
   delete clone.rejected_from_step_id;
+  delete clone.kt_received_at;
+  delete clone.kt_received_by;
   return clone;
 };
 
@@ -592,6 +594,7 @@ interface DataState {
   resolveIssue: (appId: string) => Promise<{ success: boolean; message: string; finalApp?: Application }>;
   resolveError: (app: Application) => Promise<{ success: boolean; message: string; finalApp?: Application; warn?: boolean }>;
   bulkResolveIssues: (selectedIds: Set<string | number>) => Promise<{ success: boolean; message: string; warn?: boolean }>;
+  confirmKtReceipt: (selectedIds: Set<string | number>, receivedAtIso?: string) => Promise<{ success: boolean; message: string }>;
   proposeException: (appId: string, reason: string) => Promise<{ success: boolean; message: string; finalApp?: Application }>;
   approveException: (appId: string, notes: string) => Promise<{ success: boolean; message: string; finalApp?: Application }>;
   stepTransition: (
@@ -1004,6 +1007,8 @@ export const useDataStore = create<DataState>((set, get) => ({
         isRejected: false,
         rejectedFromStepId: null, // Xoá vết quay lại
         stepEntryDate: returnedToPreviousStep ? nowStr : app.stepEntryDate,
+        ktReceivedAt: returnedToPreviousStep ? null : app.ktReceivedAt,
+        ktReceivedBy: returnedToPreviousStep ? null : app.ktReceivedBy,
         history: newHistory
       };
 
@@ -1031,6 +1036,55 @@ export const useDataStore = create<DataState>((set, get) => ({
     } catch (error) {
       console.error('Supabase resolve error:', error);
       return { success: false, message: 'Lỗi khi lưu trạng thái phục hồi lên Supabase.' };
+    }
+  },
+
+  // KT xác nhận đã nhận hồ sơ ở B2: ghi kt_received_at, từ đó SLA B2 của KT mới bắt đầu tính.
+  confirmKtReceipt: async (selectedIds, receivedAtIso) => {
+    const { applications, setApplications, setDashboardApps } = get();
+    const { currentUser, userRole } = useAuthStore.getState();
+    const canConfirm = ['ADMIN', 'DIRECTOR', 'MANAGER', 'MANAGER_ALL', 'KT', 'MANAGER_KT'].includes(userRole as string);
+    if (!canConfirm) return { success: false, message: 'Chỉ Kế toán (hoặc quản lý) được xác nhận nhận hồ sơ.' };
+
+    const targets = applications.filter(a =>
+      selectedIds.has(a.id) && KT_RECEIVE_STEPS.includes(a.currentStep) && !a.ktReceivedAt && !a.isRejected
+    );
+    if (targets.length === 0) return { success: false, message: 'Không có hồ sơ nào đang chờ KT xác nhận.' };
+
+    try {
+      const nowStr = receivedAtIso || new Date().toISOString();
+      const updated = targets.map(app => ({
+        ...app,
+        ktReceivedAt: nowStr,
+        ktReceivedBy: currentUser?.name || currentUser?.id || null,
+        history: [
+          {
+            id: `ktrecv-${Date.now()}-${app.id}`,
+            stepName: 'KT xác nhận đã nhận hồ sơ',
+            stepKey: 'KT_RECEIVED',
+            dept: 'KT' as Dept,
+            receivedDate: nowStr,
+            note: 'Kế toán xác nhận đã nhận hồ sơ đủ điều kiện. SLA B2 bắt đầu tính từ thời điểm này.',
+            performedBy: currentUser?.id,
+            performedByName: currentUser?.name
+          },
+          ...(app.history || [])
+        ],
+        auditTrail: [
+          createAuditEntry('KT xác nhận nhận hồ sơ', false, 1, app.unitCode, 'Kế toán xác nhận đã nhận hồ sơ ở B2'),
+          ...(app.auditTrail || [])
+        ]
+      }));
+
+      const finalApps = await bulkSyncRecordsToSupabase(updated, applications);
+      setApplications(finalApps);
+      setDashboardApps(prev => {
+        const map = new Map(finalApps.map(a => [a.id, a]));
+        return prev.map(a => map.get(a.id) || a);
+      });
+      return { success: true, message: `Đã xác nhận nhận ${updated.length} hồ sơ. SLA B2 bắt đầu tính từ bây giờ.` };
+    } catch (e: any) {
+      return { success: false, message: `Xác nhận thất bại: ${e?.message || e}` };
     }
   },
 
@@ -1092,6 +1146,8 @@ export const useDataStore = create<DataState>((set, get) => ({
           issueResolvedAt: nowStr,
           rejectedFromStepId: null, // Xoá vết quay lại
           stepEntryDate: returnedToPreviousStep ? nowStr : app.stepEntryDate,
+          ktReceivedAt: returnedToPreviousStep ? null : app.ktReceivedAt,
+          ktReceivedBy: returnedToPreviousStep ? null : app.ktReceivedBy,
           history: newHistory,
           auditTrail: [auditEntry, ...(app.auditTrail || [])]
         };
@@ -1391,6 +1447,8 @@ export const useDataStore = create<DataState>((set, get) => ({
       rejectedFromStepId: isMovingForward ? null : app.currentStep,
       rejectionReason: !isMovingForward ? note : (targetStep === 'S1_ChuanBi' ? app.rejectionReason : ''),
       stepEntryDate: targetStep !== app.currentStep ? fullNow : app.stepEntryDate,
+      ktReceivedAt: targetStep !== app.currentStep ? null : app.ktReceivedAt,
+      ktReceivedBy: targetStep !== app.currentStep ? null : app.ktReceivedBy,
       history: newHistory,
       auditTrail: [
         createAuditEntry(
@@ -1898,6 +1956,8 @@ export const useDataStore = create<DataState>((set, get) => ({
           rejectedFromStepId: isMovingForward ? null : app.currentStep,
           rejectionReason: targetStep === 'S1_ChuanBi' ? appWithDate.rejectionReason : '',
           stepEntryDate: targetStep !== app.currentStep ? nowStr : appWithDate.stepEntryDate,
+          ktReceivedAt: targetStep !== app.currentStep ? null : appWithDate.ktReceivedAt,
+          ktReceivedBy: targetStep !== app.currentStep ? null : appWithDate.ktReceivedBy,
           history: newHistory,
           auditTrail: [
             createAuditEntry(

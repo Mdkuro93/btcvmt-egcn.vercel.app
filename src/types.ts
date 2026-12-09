@@ -146,6 +146,8 @@ export type Application = {
   currentStep: StepName;
   status: UnitStatus;
   receivedDate: string; // Ngày tiếp nhận hồ sơ từ khách
+  ktReceivedAt?: string | null; // Ngày giờ KT xác nhận đã nhận hồ sơ (bước B2)
+  ktReceivedBy?: string | null;
   stepEntryDate?: string; // Mốc vào bước hiện tại cho lượt xử lý SLA mới
   handoverApartmentDate?: string; // Ngày bàn giao căn hộ thực tế
   taxNotificationDate?: string; // Ngày ban hành thông báo thuế
