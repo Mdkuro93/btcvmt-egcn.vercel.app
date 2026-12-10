@@ -116,6 +116,7 @@ import FilePreviewModal from './components/modals/FilePreviewModal';
 import BulkTransitionModal from './components/modals/BulkTransitionModal';
 import BulkIssueModal from './components/modals/BulkIssueModal';
 import BulkRejectModal from './components/modals/BulkRejectModal';
+import KtConfirmModal from './components/modals/KtConfirmModal';
 import ImportPreviewModal from './components/modals/ImportPreviewModal';
 import { ApplicationDetailModal } from './components/modals/ApplicationDetailModal';
 import { CreateApplicationModal } from './components/modals/CreateApplicationModal';
@@ -3826,6 +3827,9 @@ export default function App() {
     );
   };
 
+  const [ktConfirmState, setKtConfirmState] = useState<{ open: boolean; project: string }>({ open: false, project: '' });
+  const openKtConfirm = (project: string = '') => setKtConfirmState({ open: true, project });
+
   const handleConfirmKtReceipt = async (ids: (string | number)[]) => {
     setIsSavingApp(true);
     const result = await confirmKtReceipt(new Set(ids));
@@ -5319,6 +5323,7 @@ useEffect(() => {
             {activeTab === 'dashboard' && (
               <DashboardTab
                 key="dashboard-tab-view"
+                onOpenKtConfirm={openKtConfirm}
                 stats={dashboardStats}
                 activeTab={activeTab}
                 userRole={userRole}
@@ -5383,6 +5388,7 @@ useEffect(() => {
                 handleBulkDelete={handleBulkDelete}
                 handleBulkResolveIssues={handleBulkResolveIssues}
                 handleConfirmKtReceipt={handleConfirmKtReceipt}
+                onOpenKtConfirm={openKtConfirm}
                 handleToggleChecklist={handleToggleChecklist}
                 setIsHandoverTicketOpen={setIsHandoverTicketOpen}
                 setIsBulkDocumentModalOpen={setIsBulkDocumentModalOpen}
@@ -5850,6 +5856,14 @@ useEffect(() => {
           theme={theme}
         />
       )}
+
+      <KtConfirmModal
+        isOpen={ktConfirmState.open}
+        onClose={() => setKtConfirmState({ open: false, project: '' })}
+        applications={applications}
+        initialProject={ktConfirmState.project}
+        onConfirm={(ids) => handleConfirmKtReceipt(ids)}
+      />
 
       {importPreviewData && (
         <ImportPreviewModal

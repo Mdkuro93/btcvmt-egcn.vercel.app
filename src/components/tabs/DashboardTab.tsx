@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
+import { useDataStore } from '../../stores/useDataStore';
+import { isOverdue } from '../../utils/statusEngine';
 import { StatCard } from '../AppSubComponents';
 import { 
   Building, Clock, FileText, CheckCircle, AlertTriangle, Play, FastForward, Inbox, ChevronDown, Check, Target, Activity, Zap,
@@ -13,7 +15,6 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, 
   LineChart, Line, AreaChart, Area, Legend, PieChart, Pie, Cell, LabelList, Rectangle 
 } from 'recharts';
-import DashboardAlerts from '../DashboardAlerts';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { Application, Project, UnitStatus } from '../../types';
 
@@ -111,6 +112,7 @@ export interface DashboardStatsProps {
   stats?: unknown;
   chartData: ChartDataItem[];
   progressChartData: ProgressChartDataItem[];
+  onOpenKtConfirm?: (project?: string) => void;
   pendingKtBatches?: { key: string; project: string; date: string; count: number; oldestDays: number; overdue: boolean }[];
   loanPieData: LoanPieDataItem[];
   overallPieData: OverallPieDataItem[];
@@ -133,6 +135,7 @@ export interface DashboardTabProps {
   setActiveTab: (tab: 'applications' | 'users' | 'resources' | 'settings' | 'dashboard' | 'reports' | any) => void;
   setFilterStatus: (status: 'ALL' | UnitStatus | any) => void;
   setDashboardFilter: (filter: string) => void;
+  onOpenKtConfirm?: (project?: string) => void;
   setFilterSLAStatus: (slaStatus: 'OVERDUE' | 'ALL' | any) => void;
   setFilterIssue: (issue: 'ERROR' | 'ALL' | any) => void;
   setSearch: (search: string) => void;
@@ -185,6 +188,7 @@ export const DashboardTab = React.memo(({
     stats,
     chartData,
     progressChartData,
+    onOpenKtConfirm,
     pendingKtBatches = [],
     loanPieData,
     overallPieData,
@@ -200,6 +204,7 @@ export const DashboardTab = React.memo(({
   );
   const trendStats = buildTrendStats(dashboardApps ?? [], trendQueryResult);
 
+  const { stepConfig, slaConfig } = useDataStore();
   const safeProgressChartData = progressChartData ?? [];
   const safeChartData = chartData ?? [];
   const safeOverallPieData = overallPieData ?? [];
@@ -659,55 +664,69 @@ export const DashboardTab = React.memo(({
                     </div>
 
                   <div className="lg:col-span-1 space-y-8">
-                    {pendingKtBatches.length > 0 && (
-                      <div className={cn("rounded-2xl border p-4", theme === 'light' ? "bg-white border-slate-200" : "bg-slate-900/60 border-white/10")}>
-                        <div className="text-[11px] font-black uppercase tracking-wider mb-1">Chờ KT xác nhận theo lô</div>
-                        <div className="text-[10px] opacity-70 mb-3">Hồ sơ PTT đã chuyển KT nhưng KT chưa xác nhận nhận. Mốc chờ tối đa 2 ngày làm việc.</div>
-                        <div className="space-y-2">
-                          {pendingKtBatches.slice(0, 8).map((b) => (
-                            <button
-                              key={b.key}
-                              onClick={() => {
-                                setActiveTab('applications');
-                                setFilterStatus('ALL');
-                                setDashboardFilter('↳ 1B. ĐÃ CHUYỂN KT, CHỜ XÁC NHẬN');
-                                setSearch(b.project === '(Không rõ dự án)' ? '' : b.project);
-                              }}
-                              className={cn("w-full text-left rounded-xl border px-3 py-2 flex items-center justify-between gap-3",
-                                b.overdue ? "border-rose-300 bg-rose-50 text-rose-800" : "border-sky-200 bg-sky-50 text-sky-800")}
-                            >
-                              <div className="min-w-0">
-                                <div className="text-[11px] font-bold truncate">{b.project}</div>
-                                <div className="text-[10px] opacity-80">Chuyển ngày {b.date ? b.date.split('-').reverse().join('/') : '—'} · chờ {b.oldestDays} ngày làm việc{b.overdue ? ' · QUÁ HẠN' : ''}</div>
-                              </div>
-                              <div className="text-sm font-black shrink-0">{b.count}</div>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    <DashboardAlerts 
-                      theme={theme}
-                      stats={{
-                        loanCount: kpis.loanCount,
-                        regularCount: kpis.regularCount,
-                        overdueCount: kpis.overdue,
-                        errorCount: kpis.error,
-                      }}
-                      onFilterChange={(filter) => {
-                        setActiveTab('applications');
-                        setFilterStatus('ALL');
-                        setDashboardFilter('ALL');
-                        if (filter === 'SLA_OVERDUE') {
-                          setFilterSLAStatus('OVERDUE');
-                          setFilterIssue('ALL');
-                        } else if (filter === 'HAS_ERROR') {
-                          setFilterIssue('ERROR');
-                          setFilterSLAStatus('ALL');
-                        }
-                        setSearch('');
-                      }}
-                    />
+                    {(() => {
+                      const apps: any[] = dashboardApps || [];
+                      const totalPending = pendingKtBatches.reduce((n, b) => n + b.count, 0);
+                      const confirmOverdueCount = pendingKtBatches.filter(b => b.overdue).reduce((n, b) => n + b.count, 0);
+                      const returnedCount = apps.filter(a => a.isRejected).length;
+                      const b51Late = apps.filter(a => a.currentStep === 'S5_1_PTDA_TiepNhan' && isOverdue(a, stepConfig, slaConfig)).length;
+                      const nowMs = Date.now();
+                      const taxWait90 = apps.filter(a => ['GD4_Cho_Nop_NVTC', 'S5_Tai_Chinh_Khach_Hang'].includes(a.currentStep) && a.taxNotificationDate && (nowMs - new Date(a.taxNotificationDate).getTime()) / 864e5 > 90).length;
+                      const r = userRole || '';
+                      const allSee = !r || ['ADMIN', 'DIRECTOR', 'MANAGER', 'MANAGER_ALL'].includes(r);
+                      const isKT = ['KT', 'MANAGER_KT'].includes(r);
+                      const isPTT = ['PTT', 'MANAGER_PTT'].includes(r);
+                      const isPTDA = ['PTDA', 'MANAGER_PTDA'].includes(r);
+                      const canConfirm = allSee || isKT;
+                      const seeKtWait = canConfirm || isPTT;
+                      const seeB51 = allSee || isPTDA;
+                      const seeTaxWait = allSee || isPTT || isPTDA;
+                      const light = theme === 'light';
+                      const box = light ? "bg-white border-slate-200" : "bg-slate-900/60 border-white/10";
+                      const goList = (fn: () => void) => { setActiveTab('applications'); setFilterStatus('ALL'); setSearch(''); fn(); };
+                      const Item = ({ label, value, onClick, warn }: { label: string; value: number; onClick: () => void; warn?: boolean }) => (
+                        <button onClick={onClick} className={cn("w-full flex items-center justify-between px-3 py-2 rounded-xl border text-left mb-1.5 text-[11px]", light ? "border-slate-200 hover:bg-slate-50" : "border-white/10 hover:bg-white/5")}>
+                          <span>{label}</span>
+                          <b className={cn("text-sm", warn && value > 0 ? "text-rose-600" : "")}>{value}</b>
+                        </button>
+                      );
+                      return (
+                        <>
+                          <div className={cn("rounded-2xl border p-4", box)}>
+                            <div className="text-[11px] font-black uppercase tracking-wider mb-2">Việc cần xử lý hôm nay</div>
+                            <div className={cn("grid gap-2 mb-3", canConfirm ? "grid-cols-3" : "grid-cols-2")}>
+                              <button onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterSLAStatus('OVERDUE'); setFilterIssue('ALL'); })} className="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 p-2 text-left"><b className="text-xl block">{kpis.overdue}</b><span className="text-[10px]">Trễ SLA</span></button>
+                              {canConfirm && <button onClick={() => onOpenKtConfirm && onOpenKtConfirm('')} className="rounded-xl border border-sky-200 bg-sky-50 text-sky-800 p-2 text-left"><b className="text-xl block">{totalPending}</b><span className="text-[10px]">Chờ KT xác nhận</span></button>}
+                              <button onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterIssue('ERROR'); setFilterSLAStatus('ALL'); })} className="rounded-xl border border-amber-200 bg-amber-50 text-amber-800 p-2 text-left"><b className="text-xl block">{kpis.error}</b><span className="text-[10px]">Sai sót</span></button>
+                            </div>
+                            {seeKtWait && <Item label="Chờ KT xác nhận quá 2 ngày làm việc" value={confirmOverdueCount} warn onClick={() => canConfirm ? (onOpenKtConfirm && onOpenKtConfirm('')) : undefined} />}
+                            <Item label="Hồ sơ bị trả về chờ khắc phục" value={returnedCount} onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterIssue('ERROR'); setFilterSLAStatus('ALL'); })} />
+                            {seeB51 && <Item label="B5.1 PTDA nhận chứng từ thuế trễ" value={b51Late} warn onClick={() => goList(() => { setDashboardFilter('5. CHỜ HOÀN THÀNH NVTC'); setFilterSLAStatus('OVERDUE'); })} />}
+                            {seeTaxWait && <Item label="Chờ khách nộp thuế quá 90 ngày" value={taxWait90} warn onClick={() => goList(() => { setDashboardFilter('4. CHỜ THÔNG BÁO THUẾ'); })} />}
+                          </div>
+                          {seeKtWait && pendingKtBatches.length > 0 && (
+                            <div className={cn("rounded-2xl border p-4", box)}>
+                              <div className="text-[11px] font-black uppercase tracking-wider mb-1">Chờ KT xác nhận theo lô</div>
+                              <table className="w-full text-[11.5px]">
+                                <thead><tr className="text-[10px] uppercase opacity-60 text-left"><th className="py-1">Dự án</th><th>Chuyển</th><th className="text-right">SL</th><th className="text-right">Chờ</th></tr></thead>
+                                <tbody>
+                                  {pendingKtBatches.slice(0, 8).map((b) => (
+                                    <tr key={b.key} onClick={() => canConfirm && onOpenKtConfirm && onOpenKtConfirm(b.project === '(Không rõ dự án)' ? '' : b.project)} className={cn("border-t border-slate-100", canConfirm && "cursor-pointer hover:bg-sky-50/60")}>
+                                      <td className="py-1.5 pr-1 truncate max-w-[110px]">{b.project}</td>
+                                      <td>{b.date ? b.date.split('-').reverse().slice(0, 2).join('/') : '—'}</td>
+                                      <td className="text-right font-bold">{b.count}</td>
+                                      <td className="text-right"><span className={cn("px-1.5 py-0.5 rounded-full text-[10px] font-bold", b.overdue ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700")}>{b.oldestDays} ngày</span></td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                              <div className="text-[10px] opacity-60 mt-2">{canConfirm ? 'Bấm dòng để mở màn hình xác nhận, bỏ chọn hồ sơ chưa nhận.' : 'Chỉ xem: các lô đã chuyển KT, đang chờ KT xác nhận.'}</div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                    
 
                     <div className={cn(
                       "p-8 rounded-[3rem] border transition-all duration-500 relative overflow-hidden group",

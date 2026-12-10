@@ -47,6 +47,7 @@ export const ApplicationsTab = ({
   handleBulkDelete,
   handleBulkResolveIssues,
   handleConfirmKtReceipt,
+  onOpenKtConfirm,
   handleToggleChecklist,
   setIsHandoverTicketOpen,
   setIsBulkDocumentModalOpen,
@@ -319,6 +320,19 @@ export const ApplicationsTab = ({
                           <Filter size={12} />
                           Bộ lọc
                         </button>
+
+                        {['KT', 'MANAGER_KT', 'ADMIN', 'MANAGER', 'MANAGER_ALL', 'DIRECTOR'].includes(userRole) && (() => {
+                          const n = applications.filter(a => KT_RECEIVE_STEPS.includes(a.currentStep) && !a.ktReceivedAt && !a.isRejected).length;
+                          return n > 0 ? (
+                            <button
+                              onClick={() => onOpenKtConfirm && onOpenKtConfirm('')}
+                              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-widest border bg-sky-600 text-white border-sky-600 shadow-sm hover:scale-[1.02] transition-all"
+                              title="Xác nhận đã nhận hồ sơ hàng loạt, bỏ chọn các hồ sơ chưa nhận"
+                            >
+                              KT xác nhận nhận hồ sơ ({n})
+                            </button>
+                          ) : null;
+                        })()}
 
                         <button 
                           onClick={() => setIsSpreadsheetMode(!isSpreadsheetMode)}
