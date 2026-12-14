@@ -4,7 +4,7 @@
 export const IMPORT_FIELD_LABELS: Record<string, string> = {
   customerName: 'Khách hàng', contractSignerType: 'Đối tượng ký HĐCN', phoneNumber: 'Số điện thoại',
   loanStatus: 'Vay ngân hàng', propertyType: 'Loại tài sản', commitmentDate: 'Hạn GCN cam kết',
-  bankCommitmentDeadline: 'Hạn cam kết vay', receivedDate: 'Ngày nhận hồ sơ', contractSigningDate: 'Ngày ký HĐCN',
+  bankCommitmentDeadline: 'Hạn cam kết vay', receivedDate: 'Ngày nhận hồ sơ', contractSigningDate: 'Ngày ký HĐCN', gcnDossierCollectedDate: 'Ngày thu hồ sơ cấp GCN',
   handoverApartmentDate: 'Ngày bàn giao căn hộ', isSelfService: 'Tự làm sổ', accountingHandoverDate: 'Ngày bàn giao sang KT',
   submissionLocation: 'Nơi nộp', vpdkCode: 'Mã VPĐK', submissionDate: 'Ngày nộp VPĐK',
   taxVpdkSubmissionDate: 'Ngày nộp hồ sơ NVTC vào VPĐK', taxNotificationDate: 'Ngày TB Thuế',
@@ -31,7 +31,7 @@ const ISSUE_FIELDS = ['issueType', 'issueSeverity', 'issueNotes'];
 const ROLE_FIELDS: Record<string, string[]> = {
   PTT: [
     'customerName', 'contractSignerType', 'phoneNumber', 'loanStatus', 'propertyType', 'commitmentDate',
-    'bankCommitmentDeadline', 'receivedDate', 'contractSigningDate', 'handoverApartmentDate', 'isSelfService',
+    'bankCommitmentDeadline', 'receivedDate', 'contractSigningDate', 'gcnDossierCollectedDate', 'handoverApartmentDate', 'isSelfService',
     'accountingHandoverDate', 'gcnNumber', 'gcnReceivedDate', 'customerHandoverDate',
     'taxReceiptDate', 'taxNotificationReceivedDate', ...ISSUE_FIELDS,
   ],

@@ -1,3 +1,4 @@
+import { calcLegalDeadline } from './utils/legalDeadline';
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { endSession } from './lib/session';
 import { setSyncNotifier } from './lib/syncNotifier';
@@ -579,7 +580,7 @@ export default function App() {
 
   const [sortConfig, setSortConfig] = useState<{
     field: 'status' | 'unitCode' | 'customerName' | 
-           'createdAt' | 'smart';
+           'createdAt' | 'smart' | 'legal';
     direction: 'asc' | 'desc';
   }>({ field: 'smart', direction: 'desc' });
 
@@ -605,6 +606,15 @@ export default function App() {
         const pb = STATUS_PRIORITY[b.status] ?? 50;
         if (pa !== pb) return pa - pb;
         return (b.id as number) - (a.id as number);
+      }
+      if (sortConfig.field === 'legal') {
+        const la = calcLegalDeadline(a), lb = calcLegalDeadline(b);
+        const ka = la.daysLeft === null ? Number.POSITIVE_INFINITY : la.daysLeft;
+        const kb = lb.daysLeft === null ? Number.POSITIVE_INFINITY : lb.daysLeft;
+        if (ka === kb) return 0;
+        if (ka === Number.POSITIVE_INFINITY) return 1;
+        if (kb === Number.POSITIVE_INFINITY) return -1;
+        return sortConfig.direction === 'asc' ? ka - kb : kb - ka;
       }
       if (sortConfig.field === 'unitCode') {
         const cmp = a.unitCode.localeCompare(
@@ -3514,6 +3524,15 @@ export default function App() {
       return;
     }
 
+    {
+      const oldD = String(selectedApp.gcnDossierCollectedDate || '').split('T')[0];
+      const newD = String(editApp.gcnDossierCollectedDate || '').split('T')[0];
+      if (oldD && newD !== oldD && !(editApp.gcnDossierChangeReason || '').trim()) {
+        showToast('Đổi "Ngày thu hồ sơ cấp GCN" cần nhập lý do thu lại / số văn bản sửa đổi.', 'error');
+        return;
+      }
+    }
+
     setIsSavingApp(true);
     const result = await updateApp(editApp);
     if (result.success && result.finalApp) {
@@ -4189,7 +4208,7 @@ export default function App() {
     const pttFields = [
       'customerName', 'contractSignerType', 'phoneNumber', 'loanStatus', 'bankCommitmentDeadline', 'propertyType', 
       'contractSigningDate', 'receivedDate', 'isSelfService', 'customerHandoverDate', 'taxNotificationReceivedDate', 'accountingHandoverDate', 'staffName',
-      'gcnReceivedDate', 'taxReceiptDate', 'taxPaymentMethod', 'handoverApartmentDate', 'gcnNumber'
+      'gcnReceivedDate', 'taxReceiptDate', 'taxPaymentMethod', 'handoverApartmentDate', 'gcnNumber', 'gcnDossierCollectedDate'
     ];
 
     // Financial & Tax & Authority Submission: KT responsible for processing according to function (Tax/Accounting)

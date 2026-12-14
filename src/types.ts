@@ -166,6 +166,9 @@ export type Application = {
   
   // New fields
   taxNoticeProvisionDate?: string; // Ngày cung cấp TB Thuế
+  gcnDossierCollectedDate?: string | null; // Ngày thu hồ sơ cấp GCN (mốc tính hạn pháp lý 30 ngày lịch)
+  gcnDossierRound?: number; // Lần thu hồ sơ thứ mấy
+  gcnDossierChangeReason?: string; // Chỉ dùng tạm khi sửa ngày (không lưu cột riêng; ghi vào lịch sử)
   taxPaymentMethod?: string; // Cách nộp thuế: Khách tự nộp / KT nộp thay / KT dùng khoản đã thu
   taxVpdkSubmissionDate?: string; // Ngày KT nộp hồ sơ NVTC & hồ sơ lấy sổ vô VPĐK
   gcnSignedDate?: string; // Ngày hoàn thành in / trình ký GCN

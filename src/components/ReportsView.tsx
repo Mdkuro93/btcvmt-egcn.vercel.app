@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import { Application, Project, StepName, UnitStatus } from '../types';
 import { cn } from '../lib/utils';
+import { supabase } from '../lib/supabase';
+import { calcLegalDeadline, legalLabel } from '../utils/legalDeadline';
 import { motion } from 'motion/react';
 import { calculateSLA, computeUltimateStatus } from '../utils/statusEngine';
 import { REGION_ORDER, STEP_CONFIG as INITIAL_STEP_CONFIG } from '../constants';
@@ -162,7 +164,7 @@ export default function ReportsView({
   const [exportProjectId, setExportProjectId] = useState<string>('ALL');
   const [exportDept, setExportDept] = useState<string>('ALL');
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     // Helper to format date as dd/mm/yyyy
     const formatDate = (dateValue: any) => {
       if (!dateValue) return '';
@@ -227,6 +229,7 @@ export default function ReportsView({
 
     // Tạo data Excel theo từng loại báo cáo
     let rows: any[][] = [];
+    let extraSheets: { name: string; rows: any[][] }[] = [];
     let sheetName = 'BáoCáo';
     let fileName = '';
 
@@ -291,7 +294,8 @@ export default function ReportsView({
          'Ngày ký HĐ', 'Ngày nộp VPĐK', 'Ngày hoàn tất',
          'Số ngày XL', 'SLA (ngày)', 'Tình trạng SLA', 'Số ngày trễ',
          'Mốc bắt đầu lượt hiện tại', 'Số ngày LV lượt hiện tại',
-         'Số ngày tạm dừng / chờ sửa', 'Tổng ngày LV tích lũy bước'],
+         'Số ngày tạm dừng / chờ sửa', 'Tổng ngày LV tích lũy bước',
+         'Ngày thu hồ sơ cấp GCN', 'Lần thu', 'Hạn pháp lý (30 ngày lịch)', 'Số ngày pháp lý còn lại', 'Tình trạng pháp lý'],
         ...filteredApps.map(app => {
           const start = app.contractSigningDate
             ? new Date(app.contractSigningDate) : null;
@@ -345,7 +349,17 @@ export default function ReportsView({
             formatDate(app.stepEntryDate || slaInfo?.slaAnchorDate),
             slaInfo?.currentTurnDays ?? '',
             slaInfo?.pauseDays ?? 0,
-            slaInfo?.cumulativeStepDays ?? ''
+            slaInfo?.cumulativeStepDays ?? '',
+            ...(() => {
+              const li = calcLegalDeadline(app);
+              return [
+                li.startDate ? li.startDate.split('-').reverse().join('/') : '',
+                li.round || '',
+                li.deadline && li.state !== 'DONE' ? li.deadline.split('-').reverse().join('/') : '',
+                li.daysLeft ?? '',
+                legalLabel(li)
+              ];
+            })()
           ];
         })
       ];
@@ -404,6 +418,62 @@ export default function ReportsView({
           app.rejectionReason || ''
         ])
       ];
+
+      // ===== Bổ sung: bảng tổng hợp lần trả về theo dự án (lấy từ lịch sử hồ sơ) =====
+      try {
+        const idToApp = new Map<string, Application>();
+        byProject.forEach(a => { if (a.id) idToApp.set(String(a.id), a); });
+        const ids = Array.from(idToApp.keys());
+        const hist: any[] = [];
+        for (let i = 0; i < ids.length; i += 200) {
+          const { data } = await supabase
+            .from('record_history')
+            .select('record_id, received_date, dept, note, performed_by_name')
+            .eq('step_name', 'Yêu cầu chỉnh sửa / Bổ sung')
+            .in('record_id', ids.slice(i, i + 200));
+          if (data) hist.push(...data);
+        }
+        hist.sort((a, b) => String(b.received_date).localeCompare(String(a.received_date)));
+        const deptOf = (d: string) => String(d || '').replace('MANAGER_', '').replace('MANAGER', 'Quản lý') || '';
+        const byProj: Record<string, { total: number; apps: Set<string>; KT: number; PTT: number; PTDA: number; other: number; last: string }> = {};
+        hist.forEach(h => {
+          const app = idToApp.get(String(h.record_id));
+          const pn = app?.projectName || '(Không rõ dự án)';
+          const p = byProj[pn] || (byProj[pn] = { total: 0, apps: new Set(), KT: 0, PTT: 0, PTDA: 0, other: 0, last: '' });
+          p.total++; p.apps.add(String(h.record_id));
+          const d = deptOf(h.dept);
+          if (d === 'KT' || d === 'PTT' || d === 'PTDA') (p as any)[d]++; else p.other++;
+          if (!p.last || String(h.received_date) > p.last) p.last = String(h.received_date);
+        });
+        const openByProj: Record<string, number> = {};
+        byProject.forEach(a => { if (a.isRejected) openByProj[a.projectName || '(Không rõ dự án)'] = (openByProj[a.projectName || '(Không rõ dự án)'] || 0) + 1; });
+        const names = Array.from(new Set([...Object.keys(byProj), ...Object.keys(openByProj)])).sort();
+        const sum = (f: (p: any) => number) => names.reduce((n, k) => n + (byProj[k] ? f(byProj[k]) : 0), 0);
+        extraSheets.push({
+          name: 'Trả về theo dự án',
+          rows: [
+            ['TỔNG HỢP HỒ SƠ BỊ TRẢ VỀ THEO DỰ ÁN'],
+            [`Dự án: ${projectName} | Xuất ngày: ${today}`],
+            [],
+            ['Dự án', 'Số lần trả về', 'Số hồ sơ bị trả', 'KT trả', 'PTT trả', 'PTDA trả', 'Khác', 'Đang chờ khắc phục', 'Ngày trả gần nhất'],
+            ...names.map(k => { const p = byProj[k]; return [k, p?.total || 0, p?.apps.size || 0, p?.KT || 0, p?.PTT || 0, p?.PTDA || 0, p?.other || 0, openByProj[k] || 0, p?.last ? formatDate(p.last) : '']; }),
+            [],
+            ['TỔNG CỘNG', sum(p => p.total), sum(p => p.apps.size), sum(p => p.KT), sum(p => p.PTT), sum(p => p.PTDA), sum(p => p.other), Object.values(openByProj).reduce((a, b) => a + b, 0), '']
+          ]
+        });
+        extraSheets.push({
+          name: 'Chi tiết lần trả về',
+          rows: [
+            ['CHI TIẾT TỪNG LẦN TRẢ VỀ'],
+            [`Dự án: ${projectName} | Xuất ngày: ${today}`],
+            [],
+            ['STT', 'Ngày trả', 'Dự án', 'Mã lô/căn', 'Khách hàng', 'Phòng trả', 'Người trả', 'Lý do / Bước bị trả về'],
+            ...hist.map((h, i) => { const a = idToApp.get(String(h.record_id)); return [i + 1, formatDate(h.received_date), a?.projectName || '', a?.unitCode || '', a?.customerName || '', deptOf(h.dept), h.performed_by_name || '', h.note || '']; })
+          ]
+        });
+      } catch (e) {
+        console.warn('[Report] Không lấy được lịch sử trả về:', e);
+      }
     }
 
     else {
@@ -505,6 +575,7 @@ export default function ReportsView({
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    extraSheets.forEach(x => { const w = XLSX.utils.aoa_to_sheet(x.rows); w['!cols'] = (x.rows[3] || []).map((_: any, c: number) => ({ wch: Math.max(12, ...x.rows.slice(3).map((r: any) => Math.min(60, String(r[c] ?? '').length + 2))) })); XLSX.utils.book_append_sheet(wb, w, x.name); });
     const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([buf], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

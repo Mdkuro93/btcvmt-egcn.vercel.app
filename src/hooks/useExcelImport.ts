@@ -131,7 +131,7 @@ export function useExcelImport({
     if (isManagementEdit || ['PTT', 'KT', 'PTDA', 'MANAGER_PTT', 'MANAGER_KT', 'MANAGER_PTDA', 'MANAGER_ALL', 'ADMIN'].includes(userRole)) {
       headers = [
         "Dự án", "Mã lô/căn", "Khách hàng", "Đối tượng ký HĐCN", "Số điện thoại", "Số GCNQSDĐ", "Vay ngân hàng (Có/Không)", "Loại tài sản (Căn hộ/Đất nền)", 
-        "Hạn GCN cam kết", "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày bàn giao căn hộ", "Tự làm sổ (Có/Không)", "Ngày bàn giao sang KT",
+        "Hạn GCN cam kết", "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày thu hồ sơ cấp GCN", "Ngày bàn giao căn hộ", "Tự làm sổ (Có/Không)", "Ngày bàn giao sang KT",
         "Nơi nộp", "Mã VPĐK", "Ngày nộp hồ sơ", "Ngày TB Thuế", "Ngày nhận TB Thuế", "Ngày đóng thuế", 
         "Ngày GCN đã ký", "Ngày GCN đã nhận", "Ngày KT bàn giao PTDA", "Ngày nộp hồ sơ NVTC vào VPĐK", "Ngày BG KT", "Ngày BG GCN Khách",
         "Phân loại sai sót", "Mức độ sai sót", "Ghi chú sai sót"
@@ -148,6 +148,7 @@ export function useExcelImport({
         app.commitmentDate ? (formatDate(app.commitmentDate) === '---' ? '' : formatDate(app.commitmentDate)) : '',
         app.receivedDate ? (formatDate(app.receivedDate) === '---' ? '' : formatDate(app.receivedDate)) : '',
         app.contractSigningDate ? (formatDate(app.contractSigningDate) === '---' ? '' : formatDate(app.contractSigningDate)) : '',
+        app.gcnDossierCollectedDate ? (formatDate(app.gcnDossierCollectedDate) === '---' ? '' : formatDate(app.gcnDossierCollectedDate)) : '',
         app.handoverApartmentDate ? (formatDate(app.handoverApartmentDate) === '---' ? '' : formatDate(app.handoverApartmentDate)) : '',
         app.isSelfService ? 'Có' : 'Không',
         app.accountingHandoverDate ? (formatDate(app.accountingHandoverDate) === '---' ? '' : formatDate(app.accountingHandoverDate)) : '',
@@ -170,7 +171,7 @@ export function useExcelImport({
     } else {
       headers = [
         "Dự án", "Mã lô/căn", "Khách hàng", "Đối tượng ký HĐCN", "Số điện thoại", "Số GCNQSDĐ", "Vay ngân hàng (Có/Không)", "Loại tài sản (Căn hộ/Đất nền)",
-        "Hạn GCN cam kết", "Tự làm sổ (Có/Không)", "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày bàn giao căn hộ", "Ngày bàn giao sang KT",
+        "Hạn GCN cam kết", "Tự làm sổ (Có/Không)", "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày thu hồ sơ cấp GCN", "Ngày bàn giao căn hộ", "Ngày bàn giao sang KT",
         "Phân loại sai sót", "Mức độ sai sót", "Ghi chú sai sót"
       ];
       data = sourceApps.map((app: Application) => [
@@ -186,6 +187,7 @@ export function useExcelImport({
         app.isSelfService ? 'Có' : 'Không',
         app.receivedDate ? (formatDate(app.receivedDate) === '---' ? '' : formatDate(app.receivedDate)) : '',
         app.contractSigningDate ? (formatDate(app.contractSigningDate) === '---' ? '' : formatDate(app.contractSigningDate)) : '',
+        app.gcnDossierCollectedDate ? (formatDate(app.gcnDossierCollectedDate) === '---' ? '' : formatDate(app.gcnDossierCollectedDate)) : '',
         app.handoverApartmentDate ? (formatDate(app.handoverApartmentDate) === '---' ? '' : formatDate(app.handoverApartmentDate)) : '',
         app.accountingHandoverDate ? (formatDate(app.accountingHandoverDate) === '---' ? '' : formatDate(app.accountingHandoverDate)) : '',
         (app.issueType && app.issueType !== 'None') ? app.issueType : '',
@@ -378,6 +380,7 @@ export function useExcelImport({
           bankCommitmentDeadline: findCol(['han cam ket ngan hang', 'han cam ket vay'], ['cam ket ngan hang', 'cam ket vay']),
           receivedDate: findCol(['ngay nhan ho so', 'nhan ho so'], ['nhan ho so']),
           contractSigningDate: findCol(['ngay ky hdcn', 'ky hdcn'], ['ky hdcn']),
+          gcnDossierCollectedDate: findCol(['ngay thu ho so cap gcn', 'ngay thu ho so'], ['thu ho so'], false),
           handoverApartmentDate: findCol(['ngay ban giao can ho thuc te', 'ngay ban giao can ho', 'ban giao can ho', 'bg can ho'], ['ban giao can ho'], false),
           isSelfService: findCol(['tu lam so (co/khong)', 'tu lam so'], ['tu lam so']),
           accountingHandoverDate: findCol(['ngay ban giao sang kt', 'ngay ban giao kt', 'ban giao kt', 'bg kt'], ['bg kt'], false),
@@ -593,6 +596,12 @@ export function useExcelImport({
                 updatedApp.contractSigningDate = contractSignDate;
                 changes.push(`Ngày ký HĐCN: ${normYMD(existingApp.contractSigningDate) || 'Trống'} -> ${normYMD(contractSignDate) || 'Trống'}`);
              }
+              const dossierDate = getRowDate(row, 'gcnDossierCollectedDate');
+              if (dossierDate !== undefined && normYMD(dossierDate) !== normYMD(existingApp.gcnDossierCollectedDate)) {
+                 updatedApp.gcnDossierCollectedDate = dossierDate || null;
+                 if (dossierDate) updatedApp.gcnDossierRound = (existingApp.gcnDossierRound || (existingApp.gcnDossierCollectedDate ? 1 : 0)) + 1;
+                 changes.push(`Ngày thu hồ sơ cấp GCN: ${normYMD(existingApp.gcnDossierCollectedDate) || 'Trống'} -> ${normYMD(dossierDate) || 'Trống'}`);
+              }
               const handoverApDate = getRowDate(row, 'handoverApartmentDate');
               if (handoverApDate !== undefined && normYMD(handoverApDate) !== normYMD(existingApp.handoverApartmentDate)) {
                  updatedApp.handoverApartmentDate = handoverApDate;
@@ -994,6 +1003,8 @@ export function useExcelImport({
                bankCommitmentDeadline: getRowDate(row, 'bankCommitmentDeadline') || undefined,
                receivedDate: getRowDate(row, 'receivedDate') || undefined,
                contractSigningDate: getRowDate(row, 'contractSigningDate') || undefined,
+               gcnDossierCollectedDate: getRowDate(row, 'gcnDossierCollectedDate') || undefined,
+               gcnDossierRound: getRowDate(row, 'gcnDossierCollectedDate') ? 1 : 0,
                 handoverApartmentDate: getRowDate(row, 'handoverApartmentDate') || undefined,
                isSelfService: isSelfService,
                accountingHandoverDate: parsedNewAccountingDate,

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { isOverdue, getSLAStatus, computeUltimateStatus, isPendingKtConfirm } from '../utils/statusEngine';
 import { Application } from '../types';
 import { getRecordDept } from '../utils/appUtils';
+import { calcLegalDeadline } from '../utils/legalDeadline';
 
 const getVal = <K extends keyof Application>(
   obj: Application,
@@ -196,6 +197,17 @@ export function useApplicationFilters(
               return false;
             }
             break;
+
+          // ===== Trục pháp lý 30 ngày =====
+          case 'LEGAL_EXPIRED':
+          case 'LEGAL_DANGER':
+          case 'LEGAL_WARN':
+          case 'LEGAL_MISSING': {
+            const st = calcLegalDeadline(a).state;
+            const want = activeDashboardFilter.replace('LEGAL_', '');
+            if (st !== want) return false;
+            break;
+          }
 
           // ===== KTT =====
           case 'KT_NEED_RECEIVE':

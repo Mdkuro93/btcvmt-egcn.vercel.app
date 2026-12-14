@@ -62,7 +62,7 @@ export const updateAppIssue = (
 
 const RECORD_BASE_LIGHT_SELECT = 'id, unit_code, project_name, customer_name, contract_signer_type, phone_number, property_type, loan_status, is_self_service, current_step, status, received_date, contract_signing_date, submission_date, tax_notification_date, tax_receipt_date, gcn_signed_date, gcn_received_date, customer_handover_date, accounting_handover_date, ptda_handover_date, bank_commitment_deadline, submission_location, vpdk_code, issue_type, issue_severity, issue_notes, issue_status, issue_created_at, issue_resolved_at, is_rejected, workflow_type, created_at, assigned_to, tax_payment_status, scanned_files, rejection_count, rejection_reason, commitment_date, assigned_to_id, assigned_to_name, tax_vpdk_submission_date, gcn_number, kt_handover_to_ptda_date, tax_notification_received_date, tax_notice_provision_date, handover_apartment_date, is_priority, priority_reason';
 
-export const RECORD_LIGHT_SELECT = `${RECORD_BASE_LIGHT_SELECT}, step_entry_date, rejected_from_step_id, kt_received_at, kt_received_by`;
+export const RECORD_LIGHT_SELECT = `${RECORD_BASE_LIGHT_SELECT}, step_entry_date, rejected_from_step_id, kt_received_at, kt_received_by, gcn_dossier_collected_date, gcn_dossier_round`;
 export const RECORD_LIGHT_SELECT_FALLBACK = RECORD_BASE_LIGHT_SELECT;
 
 let slaAnchorColumnsAvailable = true;
@@ -78,7 +78,7 @@ export const isMissingSlaSchemaColumnError = (err: any): boolean => {
   if (!err) return false;
   const code = String(err.code || '');
   const msg = `${err.message || ''} ${err.details || ''} ${err.hint || ''}`.toLowerCase();
-  const mentionsNewCol = msg.includes('step_entry_date') || msg.includes('rejected_from_step_id') || msg.includes('kt_received');
+  const mentionsNewCol = msg.includes('step_entry_date') || msg.includes('rejected_from_step_id') || msg.includes('kt_received') || msg.includes('gcn_dossier');
   return mentionsNewCol && (code === '42703' || code === 'PGRST204' || msg.includes('does not exist') || msg.includes('could not find'));
 };
 
@@ -121,6 +121,8 @@ export const sanitizeRecordPayload = (snakeObj: Record<string, any>): Record<str
   delete clone.rejected_from_step_id;
   delete clone.kt_received_at;
   delete clone.kt_received_by;
+  delete clone.gcn_dossier_collected_date;
+  delete clone.gcn_dossier_round;
   return clone;
 };
 
@@ -284,7 +286,8 @@ export async function syncRecordToSupabase(app: Application) {
       timestamp: a.timestamp,
     }));
     if (auditPayload.length > 0) {
-      const { error } = await supabase.from('record_audit_trail').upsert(auditPayload, { onConflict: 'id' });
+      // Nhật ký chỉ-thêm: dòng đã tồn tại thì bỏ qua (ON CONFLICT DO NOTHING), không ghi đè.
+      const { error } = await supabase.from('record_audit_trail').upsert(auditPayload, { onConflict: 'id', ignoreDuplicates: true });
       if (error) console.warn('[syncRecord] Lỗi upsert auditTrail:', error);
     }
   }
@@ -500,7 +503,8 @@ export const bulkSyncRecordsToSupabase = async (appsToSync: Application[], allAp
 
       try {
         if (auditPayloads.length > 0) {
-          const { error } = await supabase.from('record_audit_trail').upsert(auditPayloads, { onConflict: 'id' });
+          // Nhật ký chỉ-thêm: dòng đã tồn tại thì bỏ qua, không ghi đè.
+          const { error } = await supabase.from('record_audit_trail').upsert(auditPayloads, { onConflict: 'id', ignoreDuplicates: true });
           if (error) console.warn('Lỗi khi ghi audit trail trong bulk sync:', error);
         }
       } catch (err) {
@@ -696,7 +700,43 @@ interface DataState {
   ) => Promise<{ success: boolean; message: string }>;
 }
 
-export const useDataStore = create<DataState>((set, get) => ({
+// ─── Khoá chống chạy song song ────────────────────────────────────────────────
+// Cùng một thao tác trên cùng tập hồ sơ mà đang chạy thì lần gọi thứ hai bị bỏ qua
+// (tránh ghi trùng history / audit trail / thông báo khi bấm lặp hoặc gửi trùng).
+// Khoá tự mở khi thao tác xong hoặc lỗi. Không ảnh hưởng thao tác khác hồ sơ.
+const inFlightActions = new Set<string>();
+const BUSY_MESSAGE = 'Thao tác đang được xử lý, vui lòng chờ trong giây lát.';
+
+const idsKey = (ids: Iterable<string | number | undefined | null>): string =>
+  Array.from(ids).map(String).sort().join(',');
+
+function exclusiveActions<T extends object>(
+  actions: T,
+  rules: { [K in keyof T]?: (...args: any[]) => string }
+): T {
+  const wrapped: any = { ...actions };
+  (Object.keys(rules) as (keyof T)[]).forEach((name) => {
+    const original = (actions as any)[name];
+    const keyFn = (rules as any)[name] as (...args: any[]) => string;
+    if (typeof original !== 'function' || typeof keyFn !== 'function') return;
+    wrapped[name] = async (...args: any[]) => {
+      const key = `${String(name)}:${keyFn(...args)}`;
+      if (inFlightActions.has(key)) {
+        console.warn(`[exclusiveActions] Bỏ qua lần gọi trùng khi đang xử lý: ${String(name)}`);
+        return { success: false, message: BUSY_MESSAGE, type: 'warning' };
+      }
+      inFlightActions.add(key);
+      try {
+        return await original(...args);
+      } finally {
+        inFlightActions.delete(key);
+      }
+    };
+  });
+  return wrapped as T;
+}
+
+export const useDataStore = create<DataState>((set, get) => exclusiveActions<DataState>({
   applications: [],
   dashboardApps: [],
   projects: [],
@@ -2163,7 +2203,7 @@ export const useDataStore = create<DataState>((set, get) => ({
               action: a.action,
               changes: a.changes || '',
               timestamp: a.timestamp,
-            }, { onConflict: 'id' });
+            }, { onConflict: 'id', ignoreDuplicates: true });
           });
           const auditResults = await Promise.all(auditPromises);
           auditResults.forEach(res => {
@@ -2188,7 +2228,39 @@ export const useDataStore = create<DataState>((set, get) => ({
   updateApp: async (app) => {
     try {
       const auditEntry = createAuditEntry('Cập nhật thông tin', false, 1, app.unitCode, 'Chỉnh sửa chi tiết hồ sơ');
-      const updatedApp = { ...app, auditTrail: [auditEntry, ...(app.auditTrail || [])] };
+      let updatedApp: Application = { ...app, auditTrail: [auditEntry, ...(app.auditTrail || [])] };
+
+      // Lưu vết mỗi lần đổi "Ngày thu hồ sơ cấp GCN" (thu lần 1, 2, 3...): ghi lịch sử + tăng số lần thu.
+      const prevApp = get().applications.find(a => a.id === app.id);
+      const ymdOf = (v: any) => (v ? String(v).split('T')[0] : '');
+      const oldD = ymdOf(prevApp?.gcnDossierCollectedDate);
+      const newD = ymdOf(app.gcnDossierCollectedDate);
+      if (prevApp && newD !== oldD) {
+        const { currentUser } = useAuthStore.getState();
+        const prevRound = prevApp.gcnDossierRound || (oldD ? 1 : 0);
+        const round = newD ? prevRound + 1 : prevRound;
+        const reason = (app.gcnDossierChangeReason || '').trim();
+        const dmy = (d: string) => (d ? d.split('-').reverse().join('/') : 'Trống');
+        const entry: ApplicationStepHistory = {
+          id: generateUUID(),
+          stepName: 'Cập nhật ngày thu hồ sơ cấp GCN',
+          dept: (useAuthStore.getState().userRole || 'PTT') as Dept,
+          receivedDate: new Date().toISOString(),
+          note: `Lần thu ${round}: ${dmy(oldD)} → ${dmy(newD)}${reason ? `. Lý do: ${reason}` : ''}`,
+          performedBy: currentUser?.id,
+          performedByName: currentUser?.name
+        } as ApplicationStepHistory;
+        updatedApp = {
+          ...updatedApp,
+          gcnDossierRound: round,
+          history: [entry, ...(app.history || [])],
+          auditTrail: [
+            createAuditEntry('Đổi ngày thu hồ sơ cấp GCN', false, 1, app.unitCode, entry.note || ''),
+            ...(updatedApp.auditTrail || [])
+          ]
+        };
+      }
+      updatedApp = { ...updatedApp, gcnDossierChangeReason: undefined };
       const finalApp = await get().syncRecord(updatedApp);
       const { setApplications, setDashboardApps } = get();
       setApplications(prev => prev.map(a => a.id === app.id ? finalApp : a));
@@ -2505,4 +2577,16 @@ export const useDataStore = create<DataState>((set, get) => ({
       return { success: false, message: `Lỗi cập nhật mật khẩu: ${error.message || ''}` };
     }
   }
+}, {
+  // Các thao tác ghi history / audit trail: chặn chạy trùng theo (thao tác + hồ sơ)
+  executeBulkStepTransition: (ids: (string | number)[]) => idsKey(ids),
+  bulkRejectApps: (ids: (string | number)[]) => idsKey(ids),
+  bulkResolveIssues: (ids: Set<string | number>) => idsKey(ids),
+  confirmKtReceipt: (ids: Set<string | number>) => idsKey(ids),
+  reportIssue: (apps: Application[]) => idsKey(apps.map(a => a.id)),
+  stepTransition: (app: Application) => String(app.id),
+  rejectApp: (app: Application) => String(app.id),
+  updateApp: (app: Application) => String(app.id),
+  resolveIssue: (appId: string) => String(appId),
+  resolveError: (app: Application) => String(app.id),
 }));

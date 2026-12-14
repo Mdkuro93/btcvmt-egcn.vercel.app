@@ -9,6 +9,7 @@ import { getRecordDept, canDeptActOnRecord } from '../../utils/appUtils';
 import { WorkflowEngine } from '../../utils/workflowEngine';
 import { getNextStep, WORKFLOW_1_STEPS, WORKFLOW_2_STEPS, KT_RECEIVE_STEPS } from '../../constants';
 import { calculateSLA } from '../../utils/statusEngine';
+import { calcLegalDeadline, legalLabel } from '../../utils/legalDeadline';
 import { useDataStore } from '../../stores/useDataStore';
 import { 
   Building, Clock, FileText, CheckCircle, AlertTriangle, Play, FastForward, Inbox, ChevronDown, Check, Target, Activity, Zap,
@@ -791,6 +792,13 @@ export const ApplicationsTab = ({
                               <th className="px-2 py-2 border-b border-slate-800/10">Số GCNQSDĐ</th>
                               <th className="px-2 py-2 border-b border-slate-800/10">Trạng thái</th>
                               <th className="px-2 py-2 text-center border-b border-slate-800/10">Bộ phận</th>
+                              <th
+                                onClick={() => setSortConfig(prev => ({ field: 'legal', direction: prev.field === 'legal' && prev.direction === 'asc' ? 'desc' : 'asc' }))}
+                                className="px-2 py-2 text-center border-b border-slate-800/10 cursor-pointer select-none whitespace-nowrap"
+                                title="Hạn nộp VPĐK = Ngày thu hồ sơ cấp GCN + 30 ngày lịch. Bấm để sắp xếp gần hạn nhất lên đầu."
+                              >
+                                Hạn PL{sortConfig.field === 'legal' ? (sortConfig.direction === 'asc' ? ' ↑' : ' ↓') : ''}
+                              </th>
                               {(userRole === 'PTT' || isManagement) && (
                                 <th className="px-2 py-2 text-center border-b border-slate-800/10">Nộp VPĐK</th>
                               )}
@@ -803,7 +811,6 @@ export const ApplicationsTab = ({
                               <th className="px-2 py-2 text-center border-b border-slate-800/10">BG Khách</th>
                             </>
                           )}
-                          <th className="px-2 py-2 text-center text-indigo-500 border-b border-slate-800/10">Files</th>
                           <th className="px-2 py-2 text-center border-b border-slate-800/10">Cmd</th>
                         </tr>
                       </thead>
@@ -842,6 +849,7 @@ export const ApplicationsTab = ({
                               ref={el => { tableRowRefs.current[index] = el; }}
                               className={cn(
                                 "transition-all cursor-pointer group border-b relative h-[32px]",
+                                (() => { const st = calcLegalDeadline(app).state; return st === 'EXPIRED' ? "shadow-[inset_3px_0_0_#e11d48]" : st === 'DANGER' ? "shadow-[inset_3px_0_0_#f97316]" : ""; })(),
                                 isFocused && (theme === 'light' ? "bg-indigo-50/80 ring-1 ring-inset ring-indigo-500/20 z-10" : "bg-indigo-900/20 ring-1 ring-inset ring-indigo-400/30 z-10"),
                                 !isFocused && isSelected && (theme === 'light' ? "bg-festive-gold/10" : "bg-festive-gold/15"),
                                 theme === 'light' 
@@ -1280,6 +1288,21 @@ export const ApplicationsTab = ({
                                         );
                                       })()}
                                   </td>
+                                  <td className="px-2 py-0 text-center whitespace-nowrap">
+                                    {(() => {
+                                      const li = calcLegalDeadline(app);
+                                      if (li.state === 'MISSING') return <span className="text-[10px] text-slate-400 opacity-40">—</span>;
+                                      if (li.state === 'DONE') return <span className="text-[9px] font-bold text-slate-400">Đã nộp</span>;
+                                      const map: Record<string, string> = {
+                                        EXPIRED: 'bg-rose-600 text-white border-rose-700',
+                                        DANGER: 'bg-orange-500/15 text-orange-700 border-orange-500/40',
+                                        WARN: 'bg-amber-400/20 text-amber-700 border-amber-400/50',
+                                        OK: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30',
+                                      };
+                                      const txt = li.state === 'EXPIRED' ? `Quá ${Math.abs(li.daysLeft || 0)} ngày` : `Còn ${li.daysLeft} ngày`;
+                                      return <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${map[li.state]}`} title={`Hạn pháp lý: ${li.deadline ? li.deadline.split('-').reverse().join('/') : ''} · Lần thu ${li.round}`}>{txt}</span>;
+                                    })()}
+                                  </td>
                                   {(userRole === 'PTT' || isManagement) && (
                                     <td className="px-2 py-0 text-center">
                                       <span className={cn("text-[10px] leading-tight font-medium", theme === 'light' ? "text-slate-500" : "text-slate-400")}>{formatDate(app.submissionDate)}</span>
@@ -1323,25 +1346,6 @@ export const ApplicationsTab = ({
                                   </td>
                                 </>
                               )}
-                              <td className="px-2 py-0 text-center" onClick={(e) => {
-                                e.stopPropagation();
-                                if (app.scannedFiles && app.scannedFiles.length > 0) {
-                                  setPreviewFile(app.scannedFiles[0]);
-                                } else {
-                                  handleSelectApp(app);
-                                }
-                              }}>
-                                {app.scannedFiles && app.scannedFiles.length > 0 ? (
-                                  <div className="flex flex-col items-center group/doc cursor-pointer">
-                                    <div className="w-5 h-5 rounded bg-indigo-500/10 flex items-center justify-center text-indigo-400 group-hover/doc:bg-indigo-500 group-hover/doc:text-white transition-all">
-                                      <FileText size={10} />
-                                    </div>
-                                    <span className="text-[8px] font-black">{app.scannedFiles.length} file</span>
-                                  </div>
-                                ) : (
-                                  <span className="text-[9px] text-slate-700 font-bold opacity-20">---</span>
-                                )}
-                              </td>
                               <td className="px-2 py-0 text-center">
                                 <div className="flex items-center justify-center gap-0.5">
                                   <button 

@@ -118,6 +118,12 @@ export const mapFromSnakeCase = (item: Record<string, any>, oldApp?: any): Appli
     handoverDate: str(val('handover_date', 'handoverDate')),
     taxNoticeProvisionDate: str(val('tax_notice_provision_date', 'taxNoticeProvisionDate')),
     taxPaymentMethod: str(val('tax_payment_method', 'taxPaymentMethod')),
+    gcnDossierCollectedDate: val('gcn_dossier_collected_date', 'gcnDossierCollectedDate') !== undefined
+      ? (str(val('gcn_dossier_collected_date', 'gcnDossierCollectedDate')) || null)
+      : oldApp?.gcnDossierCollectedDate,
+    gcnDossierRound: val('gcn_dossier_round', 'gcnDossierRound') !== undefined
+      ? (num(val('gcn_dossier_round', 'gcnDossierRound')) ?? 0)
+      : oldApp?.gcnDossierRound,
     gcnSignedDate: str(val('gcn_signed_date', 'gcnSignedDate')),
     
     // Ánh xạ chính xác cụm báo lỗi từ snake_case của DB về camelCase của App
@@ -270,6 +276,12 @@ export const mapToSnakeCase = (app: Application): Record<string, any> => {
   }
   if (app.ktReceivedAt !== undefined) {
     data.kt_received_at = app.ktReceivedAt || null;
+  }
+  if (app.gcnDossierCollectedDate !== undefined) {
+    data.gcn_dossier_collected_date = app.gcnDossierCollectedDate ? String(app.gcnDossierCollectedDate).split('T')[0] : null;
+  }
+  if (app.gcnDossierRound !== undefined) {
+    data.gcn_dossier_round = app.gcnDossierRound || 0;
   }
   if (app.ktReceivedBy !== undefined) {
     data.kt_received_by = app.ktReceivedBy || null;

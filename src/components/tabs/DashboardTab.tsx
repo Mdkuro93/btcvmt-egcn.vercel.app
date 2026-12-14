@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 
 import { motion, AnimatePresence } from 'motion/react';
+import { calcLegalDeadline } from '../../utils/legalDeadline';
 import { cn } from '../../lib/utils';
 import { useDataStore } from '../../stores/useDataStore';
 import { isOverdue } from '../../utils/statusEngine';
@@ -385,8 +386,9 @@ export const DashboardTab = React.memo(({
 
                 {/* Charts Section */}
                 <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+                  <div className="lg:col-span-3 space-y-6">
                   <div className={cn(
-                    "lg:col-span-3 p-8 rounded-[3rem] border transition-all duration-700 relative overflow-hidden group",
+                    "p-8 rounded-[3rem] border transition-all duration-700 relative overflow-hidden group",
                     theme === 'light' ? "bg-white/70 border-slate-200/60 shadow-2xl shadow-indigo-100/50 backdrop-blur-xl" : "bg-slate-900/40 border-slate-800/50 shadow-2xl"
                   )}>
                     {theme === 'light' && (
@@ -662,72 +664,8 @@ export const DashboardTab = React.memo(({
            </ErrorBoundary>
           </div>
                     </div>
-
-                  <div className="lg:col-span-1 space-y-8">
-                    {(() => {
-                      const apps: any[] = dashboardApps || [];
-                      const totalPending = pendingKtBatches.reduce((n, b) => n + b.count, 0);
-                      const confirmOverdueCount = pendingKtBatches.filter(b => b.overdue).reduce((n, b) => n + b.count, 0);
-                      const returnedCount = apps.filter(a => a.isRejected).length;
-                      const b51Late = apps.filter(a => a.currentStep === 'S5_1_PTDA_TiepNhan' && isOverdue(a, stepConfig, slaConfig)).length;
-                      const nowMs = Date.now();
-                      const taxWait90 = apps.filter(a => ['GD4_Cho_Nop_NVTC', 'S5_Tai_Chinh_Khach_Hang'].includes(a.currentStep) && a.taxNotificationDate && (nowMs - new Date(a.taxNotificationDate).getTime()) / 864e5 > 90).length;
-                      const r = userRole || '';
-                      const allSee = !r || ['ADMIN', 'DIRECTOR', 'MANAGER', 'MANAGER_ALL'].includes(r);
-                      const isKT = ['KT', 'MANAGER_KT'].includes(r);
-                      const isPTT = ['PTT', 'MANAGER_PTT'].includes(r);
-                      const isPTDA = ['PTDA', 'MANAGER_PTDA'].includes(r);
-                      const canConfirm = allSee || isKT;
-                      const seeKtWait = canConfirm || isPTT;
-                      const seeB51 = allSee || isPTDA;
-                      const seeTaxWait = allSee || isPTT || isPTDA;
-                      const light = theme === 'light';
-                      const box = light ? "bg-white border-slate-200" : "bg-slate-900/60 border-white/10";
-                      const goList = (fn: () => void) => { setActiveTab('applications'); setFilterStatus('ALL'); setSearch(''); fn(); };
-                      const Item = ({ label, value, onClick, warn }: { label: string; value: number; onClick: () => void; warn?: boolean }) => (
-                        <button onClick={onClick} className={cn("w-full flex items-center justify-between px-3 py-2 rounded-xl border text-left mb-1.5 text-[11px]", light ? "border-slate-200 hover:bg-slate-50" : "border-white/10 hover:bg-white/5")}>
-                          <span>{label}</span>
-                          <b className={cn("text-sm", warn && value > 0 ? "text-rose-600" : "")}>{value}</b>
-                        </button>
-                      );
-                      return (
-                        <>
-                          <div className={cn("rounded-2xl border p-4", box)}>
-                            <div className="text-[11px] font-black uppercase tracking-wider mb-2">Việc cần xử lý hôm nay</div>
-                            <div className={cn("grid gap-2 mb-3", canConfirm ? "grid-cols-3" : "grid-cols-2")}>
-                              <button onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterSLAStatus('OVERDUE'); setFilterIssue('ALL'); })} className="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 p-2 text-left"><b className="text-xl block">{kpis.overdue}</b><span className="text-[10px]">Trễ SLA</span></button>
-                              {canConfirm && <button onClick={() => onOpenKtConfirm && onOpenKtConfirm('')} className="rounded-xl border border-sky-200 bg-sky-50 text-sky-800 p-2 text-left"><b className="text-xl block">{totalPending}</b><span className="text-[10px]">Chờ KT xác nhận</span></button>}
-                              <button onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterIssue('ERROR'); setFilterSLAStatus('ALL'); })} className="rounded-xl border border-amber-200 bg-amber-50 text-amber-800 p-2 text-left"><b className="text-xl block">{kpis.error}</b><span className="text-[10px]">Sai sót</span></button>
-                            </div>
-                            {seeKtWait && <Item label="Chờ KT xác nhận quá 2 ngày làm việc" value={confirmOverdueCount} warn onClick={() => canConfirm ? (onOpenKtConfirm && onOpenKtConfirm('')) : undefined} />}
-                            <Item label="Hồ sơ bị trả về chờ khắc phục" value={returnedCount} onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterIssue('ERROR'); setFilterSLAStatus('ALL'); })} />
-                            {seeB51 && <Item label="B5.1 PTDA nhận chứng từ thuế trễ" value={b51Late} warn onClick={() => goList(() => { setDashboardFilter('5. CHỜ HOÀN THÀNH NVTC'); setFilterSLAStatus('OVERDUE'); })} />}
-                            {seeTaxWait && <Item label="Chờ khách nộp thuế quá 90 ngày" value={taxWait90} warn onClick={() => goList(() => { setDashboardFilter('4. CHỜ THÔNG BÁO THUẾ'); })} />}
-                          </div>
-                          {seeKtWait && pendingKtBatches.length > 0 && (
-                            <div className={cn("rounded-2xl border p-4", box)}>
-                              <div className="text-[11px] font-black uppercase tracking-wider mb-1">Chờ KT xác nhận theo lô</div>
-                              <table className="w-full text-[11.5px]">
-                                <thead><tr className="text-[10px] uppercase opacity-60 text-left"><th className="py-1">Dự án</th><th>Chuyển</th><th className="text-right">SL</th><th className="text-right">Chờ</th></tr></thead>
-                                <tbody>
-                                  {pendingKtBatches.slice(0, 8).map((b) => (
-                                    <tr key={b.key} onClick={() => canConfirm && onOpenKtConfirm && onOpenKtConfirm(b.project === '(Không rõ dự án)' ? '' : b.project)} className={cn("border-t border-slate-100", canConfirm && "cursor-pointer hover:bg-sky-50/60")}>
-                                      <td className="py-1.5 pr-1 truncate max-w-[110px]">{b.project}</td>
-                                      <td>{b.date ? b.date.split('-').reverse().slice(0, 2).join('/') : '—'}</td>
-                                      <td className="text-right font-bold">{b.count}</td>
-                                      <td className="text-right"><span className={cn("px-1.5 py-0.5 rounded-full text-[10px] font-bold", b.overdue ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700")}>{b.oldestDays} ngày</span></td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                              <div className="text-[10px] opacity-60 mt-2">{canConfirm ? 'Bấm dòng để mở màn hình xác nhận, bỏ chọn hồ sơ chưa nhận.' : 'Chỉ xem: các lô đã chuyển KT, đang chờ KT xác nhận.'}</div>
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                    
-
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
+                      <div className="[&>div]:h-full">
                     <div className={cn(
                       "p-8 rounded-[3rem] border transition-all duration-500 relative overflow-hidden group",
                       theme === 'light' ? "bg-[var(--color-bg-secondary)]/80 border-[var(--color-border-subtle)] shadow-md backdrop-blur-xl" : "bg-slate-900/40 border-slate-800/50 shadow-xl"
@@ -796,15 +734,16 @@ export const DashboardTab = React.memo(({
                         </div>
                       </div>
                     </div>
-
-                      <div className={cn("p-6 rounded-3xl border mt-4 overflow-hidden shadow-sm", theme === 'light' ? "bg-[var(--color-bg-secondary)] border-[var(--color-border-subtle)]" : "bg-slate-900/40 border-slate-800")}>
+                      </div>
+                      <div className="[&>div]:h-full">
+                      <div className={cn("p-6 rounded-3xl border h-full overflow-hidden shadow-sm", theme === 'light' ? "bg-[var(--color-bg-secondary)] border-[var(--color-border-subtle)]" : "bg-slate-900/40 border-slate-800")}>
                          <h3 className={cn("font-bold mb-4 font-serif text-sm italic flex items-center gap-3", theme === 'light' ? "text-[var(--color-text-primary)]" : "text-white")}>
                            <Wallet size={14} className="text-emerald-500" />
                            Thống kê vay vốn
                          </h3>
                          
                           <div className="flex flex-col gap-6">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+                            <div className="grid grid-cols-1 2xl:grid-cols-2 gap-8 items-start">
                                {/* Ratio Stats */}
                                <div className="flex flex-col gap-4">
                                   <div className="text-center text-[10px] font-black uppercase text-slate-500 tracking-widest mb-2">Tỷ lệ Vay / Vốn tự có</div>
@@ -899,6 +838,95 @@ export const DashboardTab = React.memo(({
                              </div>
                           </div>
                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-1 space-y-8">
+                    {(() => {
+                      const apps: any[] = dashboardApps || [];
+                      const totalPending = pendingKtBatches.reduce((n, b) => n + b.count, 0);
+                      const confirmOverdueCount = pendingKtBatches.filter(b => b.overdue).reduce((n, b) => n + b.count, 0);
+                      const returnedCount = apps.filter(a => a.isRejected).length;
+                      const b51Late = apps.filter(a => a.currentStep === 'S5_1_PTDA_TiepNhan' && isOverdue(a, stepConfig, slaConfig)).length;
+                      const nowMs = Date.now();
+                      const taxWait90 = apps.filter(a => ['GD4_Cho_Nop_NVTC', 'S5_Tai_Chinh_Khach_Hang'].includes(a.currentStep) && a.taxNotificationDate && (nowMs - new Date(a.taxNotificationDate).getTime()) / 864e5 > 90).length;
+                      const r = userRole || '';
+                      const allSee = !r || ['ADMIN', 'DIRECTOR', 'MANAGER', 'MANAGER_ALL'].includes(r);
+                      const isKT = ['KT', 'MANAGER_KT'].includes(r);
+                      const isPTT = ['PTT', 'MANAGER_PTT'].includes(r);
+                      const isPTDA = ['PTDA', 'MANAGER_PTDA'].includes(r);
+                      const canConfirm = allSee || isKT;
+                      const seeKtWait = canConfirm || isPTT;
+                      const seeB51 = allSee || isPTDA;
+                      const seeTaxWait = allSee || isPTT || isPTDA;
+                      const light = theme === 'light';
+                      const box = light ? "bg-white border-slate-200" : "bg-slate-900/60 border-white/10";
+                      const goList = (fn: () => void) => { setActiveTab('applications'); setFilterStatus('ALL'); setSearch(''); fn(); };
+                      const Item = ({ label, value, onClick, warn }: { label: string; value: number; onClick: () => void; warn?: boolean }) => (
+                        <button onClick={onClick} className={cn("w-full flex items-center justify-between px-3 py-2 rounded-xl border text-left mb-1.5 text-[11px]", light ? "border-slate-200 hover:bg-slate-50" : "border-white/10 hover:bg-white/5")}>
+                          <span>{label}</span>
+                          <b className={cn("text-sm", warn && value > 0 ? "text-rose-600" : "")}>{value}</b>
+                        </button>
+                      );
+                      return (
+                        <>
+                          <div className={cn("rounded-2xl border p-4", box)}>
+                            <div className="text-[11px] font-black uppercase tracking-wider mb-2">Việc cần xử lý hôm nay</div>
+                            <div className={cn("grid gap-2 mb-3", canConfirm ? "grid-cols-3" : "grid-cols-2")}>
+                              <button onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterSLAStatus('OVERDUE'); setFilterIssue('ALL'); })} className="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 p-2 text-left"><b className="text-xl block">{kpis.overdue}</b><span className="text-[10px]">Trễ SLA</span></button>
+                              {canConfirm && <button onClick={() => onOpenKtConfirm && onOpenKtConfirm('')} className="rounded-xl border border-sky-200 bg-sky-50 text-sky-800 p-2 text-left"><b className="text-xl block">{totalPending}</b><span className="text-[10px]">Chờ KT xác nhận</span></button>}
+                              <button onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterIssue('ERROR'); setFilterSLAStatus('ALL'); })} className="rounded-xl border border-amber-200 bg-amber-50 text-amber-800 p-2 text-left"><b className="text-xl block">{kpis.error}</b><span className="text-[10px]">Sai sót</span></button>
+                            </div>
+                            {seeKtWait && <Item label="Chờ KT xác nhận quá 2 ngày làm việc" value={confirmOverdueCount} warn onClick={() => canConfirm ? (onOpenKtConfirm && onOpenKtConfirm('')) : undefined} />}
+                            <Item label="Hồ sơ bị trả về chờ khắc phục" value={returnedCount} onClick={() => goList(() => { setDashboardFilter('ALL'); setFilterIssue('ERROR'); setFilterSLAStatus('ALL'); })} />
+                            {seeB51 && <Item label="B5.1 PTDA nhận chứng từ thuế trễ" value={b51Late} warn onClick={() => goList(() => { setDashboardFilter('5. CHỜ HOÀN THÀNH NVTC'); setFilterSLAStatus('OVERDUE'); })} />}
+                            {seeTaxWait && <Item label="Chờ khách nộp thuế quá 90 ngày" value={taxWait90} warn onClick={() => goList(() => { setDashboardFilter('4. CHỜ THÔNG BÁO THUẾ'); })} />}
+                          </div>
+                          {(() => {
+                            const cnt = { EXPIRED: 0, DANGER: 0, WARN: 0, MISSING: 0 } as Record<string, number>;
+                            apps.forEach(a => { const st = calcLegalDeadline(a).state; if (st in cnt) cnt[st]++; });
+                            const showMissing = allSee || isPTT;
+                            const L = ({ label, v, f, cls }: { label: string; v: number; f: string; cls: string }) => (
+                              <button onClick={() => goList(() => { setDashboardFilter(f); setFilterSLAStatus('ALL'); setFilterIssue('ALL'); })} className={cn("rounded-xl border p-2 text-left", cls)}><b className="text-xl block">{v}</b><span className="text-[10px]">{label}</span></button>
+                            );
+                            return (
+                              <div className={cn("rounded-2xl border p-4", box)}>
+                                <div className="text-[11px] font-black uppercase tracking-wider mb-1">Hạn pháp lý nộp VPĐK (30 ngày)</div>
+                                <div className="text-[10px] opacity-60 mb-2">Tính từ Ngày thu hồ sơ cấp GCN, chưa nộp VPĐK</div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <L label="Quá hạn pháp lý" v={cnt.EXPIRED} f="LEGAL_EXPIRED" cls="border-rose-200 bg-rose-50 text-rose-800" />
+                                  <L label="Còn ≤ 5 ngày" v={cnt.DANGER} f="LEGAL_DANGER" cls="border-orange-200 bg-orange-50 text-orange-800" />
+                                  <L label="Còn 6–10 ngày" v={cnt.WARN} f="LEGAL_WARN" cls="border-amber-200 bg-amber-50 text-amber-800" />
+                                  {showMissing && <L label="Thiếu ngày thu hồ sơ" v={cnt.MISSING} f="LEGAL_MISSING" cls="border-slate-200 bg-slate-50 text-slate-700" />}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          {seeKtWait && pendingKtBatches.length > 0 && (
+                            <div className={cn("rounded-2xl border p-4", box)}>
+                              <div className="text-[11px] font-black uppercase tracking-wider mb-1">Chờ KT xác nhận theo lô</div>
+                              <table className="w-full text-[11.5px]">
+                                <thead><tr className="text-[10px] uppercase opacity-60 text-left"><th className="py-1">Dự án</th><th>Chuyển</th><th className="text-right">SL</th><th className="text-right">Chờ</th></tr></thead>
+                                <tbody>
+                                  {pendingKtBatches.slice(0, 8).map((b) => (
+                                    <tr key={b.key} onClick={() => canConfirm && onOpenKtConfirm && onOpenKtConfirm(b.project === '(Không rõ dự án)' ? '' : b.project)} className={cn("border-t border-slate-100", canConfirm && "cursor-pointer hover:bg-sky-50/60")}>
+                                      <td className="py-1.5 pr-1 truncate max-w-[110px]">{b.project}</td>
+                                      <td>{b.date ? b.date.split('-').reverse().slice(0, 2).join('/') : '—'}</td>
+                                      <td className="text-right font-bold">{b.count}</td>
+                                      <td className="text-right"><span className={cn("px-1.5 py-0.5 rounded-full text-[10px] font-bold", b.overdue ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700")}>{b.oldestDays} ngày</span></td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                              <div className="text-[10px] opacity-60 mt-2">{canConfirm ? 'Bấm dòng để mở màn hình xác nhận, bỏ chọn hồ sơ chưa nhận.' : 'Chỉ xem: các lô đã chuyển KT, đang chờ KT xác nhận.'}</div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                    
+
                      </div>
                    </div>
 

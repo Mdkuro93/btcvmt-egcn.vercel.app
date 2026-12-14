@@ -325,7 +325,19 @@ export default function BulkTransitionModal({
           </button>
           <button
             disabled={isConfirmDisabled}
-            onClick={() => {
+            onClick={(e) => {
+              // Khoá nút ngay lập tức (không dùng hook) để chặn bấm lặp trong lúc đang xử lý.
+              const btn = e.currentTarget;
+              if (btn.disabled) return;
+              btn.disabled = true;
+              btn.style.opacity = '0.6';
+              btn.style.cursor = 'wait';
+              // Dự phòng: nếu hộp thoại vẫn còn mở sau 60 giây (lỗi bất thường) thì mở lại nút.
+              setTimeout(() => {
+                btn.disabled = false;
+                btn.style.opacity = '';
+                btn.style.cursor = '';
+              }, 60000);
               onConfirm();
             }}
             className={cn(

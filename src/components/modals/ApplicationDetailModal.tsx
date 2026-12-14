@@ -11,6 +11,7 @@ import {
   UnitStatus,
 } from "../../types";
 import { cn } from "../../lib/utils";
+import { calcLegalDeadline, legalLabel, fmtDmy } from "../../utils/legalDeadline";
 import { getRecordDept, canDeptActOnRecord } from "../../utils/appUtils";
 import { WorkflowEngine } from "../../utils/workflowEngine";
 import { fetchRecordDetail } from "../../stores/useDataStore";
@@ -93,6 +94,89 @@ const formatLogTime = (timeStr: string) => {
   } catch (e) {
     return timeStr;
   }
+};
+
+// ─── Tab "Nhật ký & Lịch sử": gộp record_history + record_audit_trail ─────────
+type LogFilter = "all" | "history" | "audit";
+
+interface LogRow {
+  type: "history" | "audit";
+  id?: string;
+  time: string;
+  ms: number;
+  user: string;
+  action: string;
+  content: string;
+}
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Đọc thời gian an toàn: chuỗi chỉ có ngày coi là 00:00 giờ địa phương (đầu ngày),
+// chuỗi không đọc được trả 0 (xếp cuối) thay vì NaN làm hỏng thứ tự sắp xếp.
+const parseLogMs = (t?: string | null): number => {
+  if (!t) return 0;
+  const s = String(t).trim();
+  if (DATE_ONLY_RE.test(s)) {
+    const [y, m, d] = s.split("-").map(Number);
+    return new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+  }
+  const ms = new Date(s).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+};
+
+// Hợp hai danh sách theo id: ưu tiên bản từ DB, giữ thêm dòng chỉ có trong bộ nhớ.
+const mergeById = <T extends { id?: string }>(fromDb: T[] = [], inMemory: T[] = []): T[] => {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of fromDb) {
+    if (item.id) seen.add(String(item.id));
+    out.push(item);
+  }
+  for (const item of inMemory) {
+    if (item.id && seen.has(String(item.id))) continue;
+    out.push(item);
+  }
+  return out;
+};
+
+const buildLogRows = (
+  app: Application | null | undefined,
+  editApp: Application | null | undefined,
+): { rows: LogRow[]; historyCount: number; auditCount: number } => {
+  if (!app) return { rows: [], historyCount: 0, auditCount: 0 };
+  const rawHistory =
+    app.history && app.history.length > 0 ? app.history : editApp?.history || [];
+  const rawAudit =
+    app.auditTrail && app.auditTrail.length > 0
+      ? app.auditTrail
+      : editApp?.auditTrail || [];
+
+  const h: LogRow[] = rawHistory.map((entry) => ({
+    type: "history",
+    id: entry.id,
+    time: entry.receivedDate,
+    ms: parseLogMs(entry.receivedDate),
+    user: entry.performedByName || "Hệ thống",
+    action: `[Tiến độ] ${entry.stepName}`,
+    content: entry.note || "Cập nhật bước xử lý",
+  }));
+  const a: LogRow[] = rawAudit.map((entry) => ({
+    type: "audit",
+    id: entry.id,
+    time: entry.timestamp,
+    ms: parseLogMs(entry.timestamp),
+    user: entry.userName,
+    action: entry.action,
+    content: entry.changes || "",
+  }));
+
+  // Mới nhất lên trên. Cùng thời điểm: dòng thao tác (audit) trên dòng tiến độ, rồi theo id → thứ tự ổn định.
+  const rows = [...h, ...a].sort((x, y) => {
+    if (y.ms !== x.ms) return y.ms - x.ms;
+    if (x.type !== y.type) return x.type === "audit" ? -1 : 1;
+    return String(x.id || "").localeCompare(String(y.id || ""));
+  });
+  return { rows, historyCount: h.length, auditCount: a.length };
 };
 
 export interface ApplicationDetailModalProps {
@@ -219,27 +303,31 @@ export const ApplicationDetailModal = ({
   const [approveOpen, setApproveOpen] = React.useState(false);
   const [approveNotes, setApproveNotes] = React.useState("");
   const [isHistoryLoading, setIsHistoryLoading] = React.useState(false);
+  const [logFilter, setLogFilter] = React.useState<LogFilter>("all");
 
+  // Mỗi lần mở tab "Nhật ký & Lịch sử": luôn tải đầy đủ từ DB rồi hợp theo id với dữ liệu trong bộ nhớ.
+  // (Trước đây bỏ qua nếu bộ nhớ đã có 1 dòng bất kỳ → thiếu nhật ký cũ sau khi chuyển bước hàng loạt.)
   React.useEffect(() => {
     const app = selectedApp || editApp;
     if (detailTab !== 'History') return;
     if (!app?.id) return;
-    if ((app.history?.length || 0) > 0 || (app.auditTrail?.length || 0) > 0) return;
+    const appId = app.id;
 
     setIsHistoryLoading(true);
-    fetchRecordDetail(app.id, app.unitCode)
+    fetchRecordDetail(appId, app.unitCode)
       .then(detail => {
         if (detail.history.length > 0 || detail.auditTrail.length > 0) {
           setSelectedApp(prev => {
-            if (!prev || prev.id !== app.id) return prev;
+            if (!prev || prev.id !== appId) return prev;
             return {
               ...prev,
-              history: detail.history.length > 0 ? detail.history : prev.history,
-              auditTrail: detail.auditTrail.length > 0 ? detail.auditTrail : prev.auditTrail,
+              history: mergeById(detail.history, prev.history),
+              auditTrail: mergeById(detail.auditTrail, prev.auditTrail),
             };
           });
         }
       })
+      .catch(err => console.warn('[History tab] Lỗi tải nhật ký & lịch sử:', err))
       .finally(() => setIsHistoryLoading(false));
   }, [detailTab, selectedApp?.id, editApp?.id]);
 
@@ -1276,6 +1364,43 @@ export const ApplicationDetailModal = ({
                                     )
                                   }
                                 />
+                                <DetailCard
+                                  theme={theme}
+                                  label="Ngày thu hồ sơ cấp GCN"
+                                  value={(editApp || selectedApp).gcnDossierCollectedDate || ""}
+                                  type="date"
+                                  editable={isFieldEditable("gcnDossierCollectedDate")}
+                                  isEditing={isEditing}
+                                  onChange={(val: string) =>
+                                    handleFieldChange("gcnDossierCollectedDate", val || null)
+                                  }
+                                />
+                                {(() => {
+                                  const cur = editApp || selectedApp;
+                                  const li = calcLegalDeadline(cur);
+                                  const oldD = String(selectedApp.gcnDossierCollectedDate || "").split("T")[0];
+                                  const newD = String(cur.gcnDossierCollectedDate || "").split("T")[0];
+                                  const needReason = isEditing && !!oldD && newD !== oldD;
+                                  const tone = li.state === "EXPIRED" ? "text-rose-600" : li.state === "DANGER" ? "text-rose-500" : li.state === "WARN" ? "text-amber-600" : "text-slate-500";
+                                  return (
+                                    <div className="col-span-full text-[11px] space-y-1.5">
+                                      <div className={tone}>
+                                        <b>Hạn pháp lý (30 ngày lịch):</b>{" "}
+                                        {li.deadline ? fmtDmy(li.deadline) : "—"} · {legalLabel(li)}
+                                        {li.round > 0 ? ` · Lần thu ${li.round}` : ""}
+                                      </div>
+                                      {needReason && (
+                                        <input
+                                          type="text"
+                                          value={cur.gcnDossierChangeReason || ""}
+                                          onChange={(e) => handleFieldChange("gcnDossierChangeReason", e.target.value)}
+                                          placeholder="Bắt buộc: lý do thu lại / số văn bản sửa đổi"
+                                          className="w-full px-3 py-2 rounded-lg border border-amber-400 bg-transparent text-xs"
+                                        />
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                                 {(editApp || selectedApp).loanStatus ===
                                   "Co_Vay" && (
                                   <DetailCard
@@ -1975,6 +2100,38 @@ export const ApplicationDetailModal = ({
 
                       {detailTab === "History" && (
                         <div className="space-y-4">
+                          {(() => {
+                            const { historyCount, auditCount } = buildLogRows(
+                              selectedApp || editApp,
+                              editApp,
+                            );
+                            const options: { key: LogFilter; label: string; count: number }[] = [
+                              { key: "all", label: "Tất cả", count: historyCount + auditCount },
+                              { key: "history", label: "Tiến độ", count: historyCount },
+                              { key: "audit", label: "Thao tác", count: auditCount },
+                            ];
+                            return (
+                              <div className="flex flex-wrap items-center gap-2">
+                                {options.map((opt) => (
+                                  <button
+                                    key={opt.key}
+                                    type="button"
+                                    onClick={() => setLogFilter(opt.key)}
+                                    className={cn(
+                                      "px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all border",
+                                      logFilter === opt.key
+                                        ? "bg-indigo-600 text-white border-indigo-600"
+                                        : theme === "dark"
+                                          ? "border-slate-700 text-slate-400 hover:bg-slate-800"
+                                          : "border-slate-200 text-slate-500 hover:bg-slate-100",
+                                    )}
+                                  >
+                                    {opt.label} ({opt.count})
+                                  </button>
+                                ))}
+                              </div>
+                            );
+                          })()}
                           <div className="overflow-x-auto">
                             <table className="w-full text-left border-collapse min-w-[700px]">
                               <thead>
@@ -1995,41 +2152,10 @@ export const ApplicationDetailModal = ({
                                 {(() => {
                                   const app = selectedApp || editApp;
                                   if (!app) return null;
-                                  const rawHistory =
-                                    app.history && app.history.length > 0
-                                      ? app.history
-                                      : editApp?.history || [];
-                                  const h = rawHistory.map((entry) => ({
-                                    type: "history",
-                                    id: entry.id,
-                                    time: entry.receivedDate,
-                                    user: entry.performedByName || "Hệ thống",
-                                    action: `[Tiến độ] ${entry.stepName}`,
-                                    content:
-                                      entry.note || "Cập nhật bước xử lý",
-                                  }));
-                                  const rawAudit =
-                                    app.auditTrail && app.auditTrail.length > 0
-                                      ? app.auditTrail
-                                      : editApp?.auditTrail || [];
-                                  const a = rawAudit.map((entry) => ({
-                                    type: "audit",
-                                    id: entry.id,
-                                    time: entry.timestamp,
-                                    user: entry.userName,
-                                    action: entry.action,
-                                    content: entry.changes || "",
-                                  }));
-
-                                  const merged = [...h, ...a].sort((x, y) => {
-                                    const dateX = new Date(
-                                      x.time || 0,
-                                    ).getTime();
-                                    const dateY = new Date(
-                                      y.time || 0,
-                                    ).getTime();
-                                    return dateY - dateX;
-                                  });
+                                  const { rows: allRows } = buildLogRows(app, editApp);
+                                  const merged = allRows.filter(
+                                    (r) => logFilter === "all" || r.type === logFilter,
+                                  );
 
                                   if (merged.length === 0)
                                     return (
@@ -2038,7 +2164,11 @@ export const ApplicationDetailModal = ({
                                           colSpan={3}
                                           className="p-10 text-center text-[10px] text-slate-500 font-black uppercase tracking-widest"
                                         >
-                                          {isHistoryLoading ? 'Đang tải lịch sử...' : 'Chưa có lịch sử xử lý'}
+                                          {isHistoryLoading
+                                            ? 'Đang tải lịch sử...'
+                                            : allRows.length > 0
+                                              ? 'Không có dòng nào trong bộ lọc này'
+                                              : 'Chưa có lịch sử xử lý'}
                                         </td>
                                       </tr>
                                     );
