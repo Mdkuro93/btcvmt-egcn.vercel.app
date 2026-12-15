@@ -435,17 +435,50 @@ export function useExcelImport({
           return val.toString().trim();
         };
 
-        const getRowDate = (row: any[], field: keyof typeof colMap): string | undefined => {
+        // ===== AN TOÀN DỮ LIỆU: đọc ô ngày =====
+        //  - Cột không có trong file / ô TRỐNG / "---"  -> undefined  = GIỮ NGUYÊN giá trị hiện có.
+        //  - Gõ "XÓA" (hoặc "XOA")                       -> ''         = chủ động xoá ngày.
+        //  - Ngày hợp lệ                                 -> 'yyyy-mm-dd'.
+        //  - Chữ không đọc được thành ngày               -> LỖI ĐỎ (chặn file), không âm thầm xoá.
+        const normTok = (s: string) =>
+          s.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd');
+        const CLEAR_TOKENS = ['xoa', 'xoa ngay'];
+        let currentRowTag = '';
+        const reportedBadDates = new Set<string>();
+
+        const getRowDate = (
+          row: any[],
+          field: keyof typeof colMap,
+          opts?: { allowWords?: string[] }
+        ): string | undefined => {
           const val = getRowVal(row, field);
-          if (val === undefined) return undefined; // missing column
-          if (val === '') return ''; // empty cell
-          return parseDateFromExcel(val) || ''; // return empty string if invalid or unparseable to clear it
+          if (val === undefined) return undefined; // cột không có trong file
+          const raw = String(val).trim();
+          if (raw === '' || raw === '---') return undefined; // ô trống → giữ nguyên
+          const tok = normTok(raw);
+          if (CLEAR_TOKENS.includes(tok)) return ''; // chủ động xoá
+          const parsed = parseDateFromExcel(val);
+          if (parsed) return parsed;
+          if (opts?.allowWords?.includes(tok)) return undefined; // từ khoá hợp lệ do cột tự xử lý
+          const key = `${currentRowTag}|${String(field)}`;
+          if (!reportedBadDates.has(key)) {
+            reportedBadDates.add(key);
+            errors.push(
+              `${currentRowTag}: cột "${IMPORT_FIELD_LABELS[String(field)] || String(field)}" có giá trị "${raw}" không phải ngày hợp lệ (dd/mm/yyyy). ` +
+              `Để trống nếu không muốn đổi, hoặc gõ XÓA để xoá ngày.`
+            );
+          }
+          return undefined;
         };
+
+        // Từ khoá chữ hợp lệ riêng cho cột "Ngày BG GCN Khách".
+        const CUSTOMER_HANDOVER_WORDS = ['co', 'khong', 'chua', 'x', 'da giao', 'da ban giao'];
 
         excelData.slice(1).forEach((row, idx) => {
           const projectName = getRowStr(row, 'projectName') || '';
           const unitCode = getRowStr(row, 'unitCode') || '';
           if (!unitCode) return;
+          currentRowTag = `Dòng ${idx + 2} (Căn ${unitCode})`;
 
           // Attempt to map projectName to official projects list for consistency
           let matchedProject = projects.find(p => 
@@ -741,17 +774,16 @@ export function useExcelImport({
                 changes.push(`Ngày BG P.TDA: ${normYMD(existingApp.ptdaHandoverDate) || 'Trống'} -> ${normYMD(ptdaHandover) || 'Trống'}`);
              }
 
-             let custHandoverDate = getRowDate(row, 'customerHandoverDate');
+             let custHandoverDate = getRowDate(row, 'customerHandoverDate', { allowWords: CUSTOMER_HANDOVER_WORDS });
              if (custHandoverDate === undefined) {
                 const bgKhachStr = getRowStr(row, 'customerHandoverDate');
-                if (bgKhachStr !== undefined) {
+                // Ô trống hoặc "---" → giữ nguyên (không xoá). Chỉ chữ rõ ràng "không/chưa" mới xoá.
+                if (bgKhachStr !== undefined && bgKhachStr !== '' && bgKhachStr !== '---') {
                   const lowerBgKhach = bgKhachStr.toLowerCase();
-                  if (lowerBgKhach === 'không' || lowerBgKhach === 'khong' || lowerBgKhach === 'chưa' || lowerBgKhach === 'chua' || lowerBgKhach === '---') {
+                  if (lowerBgKhach === 'không' || lowerBgKhach === 'khong' || lowerBgKhach === 'chưa' || lowerBgKhach === 'chua') {
                     custHandoverDate = '';
                   } else if (lowerBgKhach === 'có' || lowerBgKhach === 'co' || lowerBgKhach === 'da giao' || lowerBgKhach === 'da ban giao' || lowerBgKhach === 'đã giao' || lowerBgKhach === 'đã bàn giao' || lowerBgKhach === 'x') {
                     custHandoverDate = existingApp.customerHandoverDate;
-                  } else {
-                     custHandoverDate = parseDateFromExcel(bgKhachStr) || '';
                   }
                 }
              }
@@ -968,7 +1000,7 @@ export function useExcelImport({
                parsedLoc = subLoc.toLowerCase().includes('phường') || subLoc.toLowerCase().includes('phuong') ? 'PHUONG' : 'TP_DANANG';
              }
 
-             let custHandoverDate = getRowDate(row, 'customerHandoverDate');
+             let custHandoverDate = getRowDate(row, 'customerHandoverDate', { allowWords: CUSTOMER_HANDOVER_WORDS });
              if (!custHandoverDate) {
                 const bgKhachStr = getRowStr(row, 'customerHandoverDate');
                 if (bgKhachStr !== undefined) {

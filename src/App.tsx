@@ -3308,8 +3308,8 @@ export default function App() {
       if (isManagementEdit) {
         headers = [
           "Dự án", "Mã lô/căn", "Khách hàng", "Đối tượng ký HĐCN", "Số điện thoại", "Số GCNQSDĐ", "Vay ngân hàng (Có/Không)", "Loại tài sản (Căn hộ/Đất nền)", 
-          "Hạn GCN cam kết", "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày bàn giao căn hộ", "Tự làm sổ (Có/Không)", "Ngày bàn giao sang KT",
-          "Nơi nộp", "Mã VPĐK", "Ngày nộp hồ sơ", "Ngày TB Thuế", "Ngày nhận TB Thuế", "Ngày đóng thuế", 
+          "Hạn GCN cam kết", "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày thu hồ sơ cấp GCN", "Ngày bàn giao căn hộ", "Tự làm sổ (Có/Không)", "Ngày bàn giao sang KT",
+          "Nơi nộp", "Mã VPĐK", "Ngày nộp hồ sơ", "Ngày TB Thuế", "Ngày nhận TB Thuế", "Ngày đóng thuế",
           "Ngày GCN đã ký", "Ngày GCN đã nhận", "Ngày KT bàn giao PTDA", "Ngày nộp hồ sơ NVTC vào VPĐK", "Ngày cấp TB Thuế", "Ngày BG KT", "Ngày BG GCN Khách"
         ];
         data = sourceApps.map(app => [
@@ -3324,6 +3324,7 @@ export default function App() {
           formatExcelDate(app.commitmentDate),
           formatExcelDate(app.receivedDate),
           formatExcelDate(app.contractSigningDate),
+          formatExcelDate(app.gcnDossierCollectedDate),
           formatExcelDate(app.handoverApartmentDate),
           app.isSelfService ? 'Có' : 'Không',
           formatExcelDate(app.accountingHandoverDate),
@@ -3344,7 +3345,7 @@ export default function App() {
       } else if (userRole === 'PTT' || userRole === 'MANAGER_PTT') {
         headers = [
           "Dự án", "Mã lô/căn", "Tên khách hàng", "Đối tượng ký HĐCN", "Số điện thoại", "Số GCNQSDĐ", "Vay ngân hàng (Có/Không)", "Loại tài sản", 
-          "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Hạn cam kết Ngân hàng", "Ngày bàn giao căn hộ", "Tự làm sổ (Có/Không)", "Ngày bàn giao sang KT", "Ngày nhận GCN", "Ngày BG GCN Khách",
+          "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày thu hồ sơ cấp GCN", "Hạn cam kết Ngân hàng", "Ngày bàn giao căn hộ", "Tự làm sổ (Có/Không)", "Ngày bàn giao sang KT", "Ngày nhận GCN", "Ngày BG GCN Khách",
           "Phân loại sai sót", "Mức độ sai sót", "Ghi chú sai sót"
         ];
         data = sourceApps.map(app => {
@@ -3359,6 +3360,7 @@ export default function App() {
             app.propertyType === 'Can_Ho' ? 'Căn hộ' : 'Đất nền',
             formatExcelDate(app.receivedDate),
             formatExcelDate(app.contractSigningDate),
+            formatExcelDate(app.gcnDossierCollectedDate),
             formatExcelDate(app.bankCommitmentDeadline),
             formatExcelDate(app.handoverApartmentDate),
             app.isSelfService ? 'Có' : 'Không',
@@ -3431,7 +3433,7 @@ export default function App() {
         // Default / Admin: Full Template for complete control
         headers = [
           "Dự án", "Mã lô/căn", "Khách hàng", "Đối tượng ký HĐCN", "Số điện thoại", "Số GCNQSDĐ", "Vay ngân hàng", "Loại tài sản", 
-          "Hạn cam kết vay", "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày bàn giao căn hộ", "Tự làm sổ", "Ngày bàn giao sang KT",
+          "Hạn cam kết vay", "Ngày nhận hồ sơ", "Ngày ký HĐCN", "Ngày thu hồ sơ cấp GCN", "Ngày bàn giao căn hộ", "Tự làm sổ", "Ngày bàn giao sang KT",
           "Nơi nộp", "Mã HS VPĐK", "Ngày nộp VPĐK", "Ngày TB Thuế", "Ngày nhận TB Thuế", 
           "Ngày nhận NVTC", "Ngày KT bàn giao PTDA", "Ngày nộp hồ sơ NVTC vào VPĐK", "Ngày cấp TB Thuế", "Ngày trình ký GCN", "Ngày nhận GCN thực tế", "Ngày BG Pkt", "Ngày BG Khách"
         ];
@@ -3447,6 +3449,7 @@ export default function App() {
           formatExcelDate(app.bankCommitmentDeadline),
           formatExcelDate(app.receivedDate),
           formatExcelDate(app.contractSigningDate),
+          formatExcelDate(app.gcnDossierCollectedDate),
           formatExcelDate(app.handoverApartmentDate),
           app.isSelfService ? 'Có' : 'Không',
           formatExcelDate(app.accountingHandoverDate),
