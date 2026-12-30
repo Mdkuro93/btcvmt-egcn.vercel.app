@@ -24,6 +24,61 @@ export const createAuditEntry = (action: string, isBulk: boolean, count: number,
   };
 };
 
+// Báo lỗi ra màn hình khi KHÔNG ghi được nhật ký (trước đây chỉ console.warn nên không ai biết).
+// Giới hạn 1 thông báo / 20 giây để không dồn dập khi nhiều lệnh lỗi cùng lúc.
+let lastAuditFailureNotifyAt = 0;
+export const notifyAuditFailure = (context: string, error?: unknown): void => {
+  console.warn(`[audit] Không ghi được nhật ký (${context}):`, error);
+  const now = Date.now();
+  if (now - lastAuditFailureNotifyAt < 20000) return;
+  lastAuditFailureNotifyAt = now;
+  notifyUser(
+    'Không ghi được nhật ký thao tác lên máy chủ (dữ liệu hồ sơ có thể đã lưu). ' +
+    'Hãy nhấn Ctrl+F5 để tải lại trang và báo quản trị nếu còn gặp lỗi này.',
+    'error'
+  );
+};
+
+// Ghi nhật ký khi xóa hồ sơ. Dòng nhật ký không bị xóa theo hồ sơ nên còn lại lâu dài
+// (record_id của hồ sơ đã xóa) để truy vết ai xóa, lúc nào, hồ sơ gì.
+export const logRecordDeletion = async (apps: Partial<Application>[]): Promise<void> => {
+  if (!apps || apps.length === 0) return;
+  const isBulk = apps.length > 1;
+  const rows = apps
+    .filter(a => a && a.id !== undefined && a.id !== null)
+    .map(a => {
+      const parts = [
+        `Đã xóa hồ sơ căn ${a.unitCode || '?'}`,
+        a.customerName ? `KH: ${a.customerName}` : '',
+        a.projectName ? `Dự án: ${a.projectName}` : '',
+        a.currentStep ? `Bước cuối: ${a.currentStep}` : '',
+        a.status ? `Trạng thái: ${a.status}` : '',
+        a.gcnNumber ? `Số GCN: ${a.gcnNumber}` : '',
+      ].filter(Boolean);
+      const entry = createAuditEntry('Xóa hồ sơ', isBulk, apps.length, a.unitCode || '', parts.join(' | '));
+      return {
+        id: entry.id,
+        record_id: a.id,
+        user_id: entry.userId,
+        user_name: entry.userName,
+        action: entry.action,
+        changes: entry.changes || '',
+        timestamp: entry.timestamp,
+      };
+    });
+  const CHUNK = 200;
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    try {
+      const { error } = await supabase
+        .from('record_audit_trail')
+        .upsert(rows.slice(i, i + CHUNK), { onConflict: 'id', ignoreDuplicates: true });
+      if (error) notifyAuditFailure('xóa hồ sơ', error);
+    } catch (err) {
+      notifyAuditFailure('xóa hồ sơ', err);
+    }
+  }
+};
+
 export const updateAppIssue = (
   app: Application,
   note: string,
@@ -288,7 +343,7 @@ export async function syncRecordToSupabase(app: Application) {
     if (auditPayload.length > 0) {
       // Nhật ký chỉ-thêm: dòng đã tồn tại thì bỏ qua (ON CONFLICT DO NOTHING), không ghi đè.
       const { error } = await supabase.from('record_audit_trail').upsert(auditPayload, { onConflict: 'id', ignoreDuplicates: true });
-      if (error) console.warn('[syncRecord] Lỗi upsert auditTrail:', error);
+      if (error) notifyAuditFailure('syncRecord', error);
     }
   }
 
@@ -505,10 +560,10 @@ export const bulkSyncRecordsToSupabase = async (appsToSync: Application[], allAp
         if (auditPayloads.length > 0) {
           // Nhật ký chỉ-thêm: dòng đã tồn tại thì bỏ qua, không ghi đè.
           const { error } = await supabase.from('record_audit_trail').upsert(auditPayloads, { onConflict: 'id', ignoreDuplicates: true });
-          if (error) console.warn('Lỗi khi ghi audit trail trong bulk sync:', error);
+          if (error) notifyAuditFailure('bulk sync', error);
         }
       } catch (err) {
-        console.warn('Lỗi ngoại lệ khi ghi audit trail trong bulk sync:', err);
+        notifyAuditFailure('bulk sync', err);
       }
     }
     return updatedAppsLocal;
@@ -1654,9 +1709,45 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
       return { success: false, message: 'Bạn không có quyền Trả về / Yêu cầu bổ sung hồ sơ.' };
     }
 
-    const appsToReject = applications.filter(app => selectedIds.includes(app.id!));
+    // Danh sách `applications` chỉ chứa kết quả của bộ lọc/trang hiện tại. Hồ sơ đã chọn ở
+    // bộ lọc trước đó (selectedIds vẫn giữ) có thể không còn trong RAM → tải bổ sung từ DB.
+    const loadedIdSet = new Set(applications.map(a => String(a.id)));
+    const selectedKeys = Array.from(new Set(selectedIds.map(id => String(id))));
+    const missingIds = selectedKeys.filter(id => !loadedIdSet.has(id));
+    let extraApps: Application[] = [];
+    if (missingIds.length > 0) {
+      try {
+        for (let i = 0; i < missingIds.length; i += 200) {
+          const chunk = missingIds.slice(i, i + 200);
+          const { data, error } = await supabase
+            .from('records')
+            .select(getActiveRecordSelect())
+            .in('id', chunk);
+          if (error) throw error;
+          extraApps.push(...(data || []).map((r: any) => mapFromSnakeCase(r)));
+        }
+      } catch (err) {
+        console.error('Bulk reject: không tải được hồ sơ ngoài bộ lọc hiện tại', err);
+        return { success: false, message: 'Không tải được một số hồ sơ đã chọn từ máy chủ. Chưa có hồ sơ nào bị thay đổi, vui lòng thử lại.' };
+      }
+    }
+    const extraIdSet = new Set(extraApps.map(a => String(a.id)));
+    const candidateApps = [
+      ...applications.filter(app => selectedKeys.includes(String(app.id))),
+      ...extraApps
+    ];
+
+    // Bỏ qua hồ sơ mà quy trình của nó không có bước đích
+    const skippedNoStep: string[] = [];
+    const appsToReject = candidateApps.filter(app => {
+      const steps = app.workflowType === 'Quy_trinh_2' ? WORKFLOW_2_STEPS : WORKFLOW_1_STEPS;
+      if (steps.includes(targetStepId as StepName)) return true;
+      skippedNoStep.push(app.unitCode || String(app.id));
+      return false;
+    });
+    const notFoundCount = selectedKeys.length - candidateApps.length;
     if (appsToReject.length === 0) {
-      return { success: false, message: 'Không có hồ sơ để trả về.' };
+      return { success: false, message: 'Không có hồ sơ hợp lệ để trả về về bước đã chọn.' };
     }
 
     try {
@@ -1708,7 +1799,11 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
         };
       });
 
-      const finalApps = await bulkSyncRecordsToSupabase(updatedApps, applications);
+      const syncedApps = await bulkSyncRecordsToSupabase(updatedApps, applications);
+      // Hồ sơ tải bổ sung (ngoài bộ lọc hiện tại) không đưa vào danh sách đang hiển thị
+      const finalApps = syncedApps.filter(a => !extraIdSet.has(String(a.id)));
+      // Chặn sự kiện realtime của chính mình ghi chồng lên danh sách
+      registerSelfUpdate(updatedApps.map(a => a.id!).filter(id => id !== undefined && id !== null));
 
       // Thu thập trước user_id dự kiến để xác thực
       const candidateUserIds = new Set<string>();
@@ -1786,7 +1881,13 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
         return prev.map(a => validIds.has(a.id) ? finalApps.find(f => f.id === a.id) || a : a);
       });
 
-      return { success: true, message: `Đã trả về ${updatedApps.length} hồ sơ thành công.` };
+      const problems: string[] = [];
+      if (skippedNoStep.length > 0) problems.push(`${skippedNoStep.length} hồ sơ bỏ qua do quy trình không có bước đích (${skippedNoStep.slice(0, 5).join(', ')})`);
+      if (notFoundCount > 0) problems.push(`${notFoundCount} hồ sơ không tìm thấy`);
+      return {
+        success: true,
+        message: `Đã trả về ${updatedApps.length}/${selectedKeys.length} hồ sơ thành công.` + (problems.length ? ` Lưu ý: ${problems.join('; ')}.` : '')
+      };
     } catch (error) {
       console.error('Bulk reject error:', error);
       return { success: false, message: 'Lỗi khi trả hồ sơ hàng loạt.' };
@@ -2207,7 +2308,7 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
           });
           const auditResults = await Promise.all(auditPromises);
           auditResults.forEach(res => {
-            if ((res as any).error) console.warn('Lỗi phụ khi ghi audit trail cho hồ sơ mới:', (res as any).error);
+            if ((res as any)?.error) notifyAuditFailure('tạo hồ sơ mới', (res as any).error);
           });
         }
 
@@ -2397,6 +2498,12 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
 
   deleteApp: async (id, code, cleanupFilesForRecords) => {
     try {
+      // Lấy thông tin hồ sơ TRƯỚC khi xóa để ghi nhật ký xóa.
+      const appBeforeDelete =
+        get().applications.find(a => a.id === id) ||
+        get().dashboardApps.find(a => a.id === id) ||
+        ({ id, unitCode: code } as Partial<Application>);
+
       try { await cleanupFilesForRecords([id]); }
       catch (cleanupErr) { console.warn('File cleanup warning (continuing with app delete):', cleanupErr); }
 
@@ -2407,6 +2514,9 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
       if (checkData) {
         throw new Error('Xóa không thành công - có thể do quyền truy cập. Vui lòng kiểm tra lại hoặc liên hệ Admin.');
       }
+
+      // Đã xóa thật → ghi nhật ký xóa (lỗi ghi nhật ký không làm hỏng thao tác xóa, nhưng được báo ra màn hình).
+      await logRecordDeletion([appBeforeDelete]);
 
       const { setApplications, setDashboardApps } = get();
       setApplications(prev => prev.filter(a => a.id !== id));
