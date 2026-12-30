@@ -1925,9 +1925,39 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
       const chronoWarnings: string[] = [];
       let actuallyUpdatedCount = 0;
 
+      // `applications` chỉ chứa trang/bộ lọc đang hiển thị. Hồ sơ đã chọn ở trang/bộ lọc khác
+      // (selectedAppIds vẫn giữ) không có trong RAM → tải bổ sung từ DB để không bị bỏ sót.
+      const selectedKeys = Array.from(new Set(selectedAppIds.map(id => String(id))));
+      const selectedKeySet = new Set(selectedKeys);
+      const loadedIdSet = new Set(applications.map(a => String(a.id)));
+      const missingIds = selectedKeys.filter(id => !loadedIdSet.has(id));
+      const extraApps: Application[] = [];
+      if (missingIds.length > 0) {
+        try {
+          for (let i = 0; i < missingIds.length; i += 200) {
+            const chunk = missingIds.slice(i, i + 200);
+            const { data, error } = await supabase
+              .from('records')
+              .select(getActiveRecordSelect())
+              .in('id', chunk);
+            if (error) throw error;
+            extraApps.push(...(data || []).map((r: any) => mapFromSnakeCase(r)));
+          }
+        } catch (err) {
+          console.error('Bulk transition: không tải được hồ sơ ngoài trang hiện tại', err);
+          return { success: false, message: 'Không tải được một số hồ sơ đã chọn từ máy chủ. Chưa có hồ sơ nào bị thay đổi, vui lòng thử lại.', type: 'error' };
+        }
+        const foundKeys = new Set(extraApps.map(a => String(a.id)));
+        missingIds.filter(id => !foundKeys.has(id)).forEach(id => {
+          transitionErrors.push(`Hồ sơ id ${id}: không tìm thấy trên máy chủ (có thể đã bị xóa).`);
+        });
+      }
+      const extraIdSet = new Set(extraApps.map(a => String(a.id)));
+      const sourceApps: Application[] = [...applications, ...extraApps];
+
       // Fetch history từ DB cho tất cả records sắp update (chạy song song, 1 lần)
       const historyMap = new Map<string, ApplicationStepHistory[]>();
-      const appsToFetch = applications.filter(app => selectedAppIds.includes(app.id));
+      const appsToFetch = sourceApps.filter(app => selectedKeySet.has(String(app.id)));
       
       // Batching: chia thành nhóm 50 để tránh overload Supabase khi bulk lớn
       const BATCH_SIZE = 50;
@@ -1949,8 +1979,8 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
         );
       }
 
-      const updatedApps = applications.map(app => {
-        if (!selectedAppIds.includes(app.id)) return app;
+      const updatedApps = sourceApps.map(app => {
+        if (!selectedKeySet.has(String(app.id))) return app;
         
         const unitLabel = app.unitCode || 'Hồ sơ';
         const workflowSteps = (app.workflowType === 'Quy_trinh_2' || (app.projectName && app.projectName.includes('Quy trình 2'))) ? WORKFLOW_2_STEPS : WORKFLOW_1_STEPS;
@@ -2119,17 +2149,19 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
           message: 'Không có hồ sơ nào đủ điều kiện để thực hiện chuyển bước này hàng loạt.', 
           type: 'warning',
           errors: transitionErrors,
-          totalSelected: selectedAppIds.length,
+          totalSelected: selectedKeys.length,
           updatedCount: 0
         };
       }
 
       const appsToSync = updatedApps.filter(app => {
-        const original = applications.find(a => a.id === app.id);
+        const original = sourceApps.find(a => a.id === app.id);
         return original && original.currentStep !== app.currentStep;
       });
 
-      const finalApps = await get().bulkSync(appsToSync, updatedApps);
+      // Danh sách đang hiển thị giữ nguyên; hồ sơ tải bổ sung chỉ được ghi lên DB
+      const syncedAll = await get().bulkSync(appsToSync, updatedApps);
+      const finalApps = syncedAll.filter(a => !extraIdSet.has(String(a.id)));
       setApplications(finalApps);
       setDashboardApps(prev => {
         const next = [...prev];
@@ -2138,7 +2170,7 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
           const foundInFinal = finalApps.find(fa => fa.id === synced.id);
           if (idx !== -1 && foundInFinal) {
             next[idx] = foundInFinal;
-          } else if (foundInFinal) {
+          } else if (foundInFinal && !extraIdSet.has(String(synced.id))) {
             next.push(foundInFinal);
           }
         });
@@ -2172,7 +2204,7 @@ export const useDataStore = create<DataState>((set, get) => exclusiveActions<Dat
         notifyResult,
         finalApps,
         errors: transitionErrors,
-        totalSelected: selectedAppIds.length,
+        totalSelected: selectedKeys.length,
         updatedCount: actuallyUpdatedCount
       };
     } catch (error) {
